@@ -58,20 +58,6 @@
 # define DLLCHARACTERISTICS 0
 # define OS_VER 0x0400
 
-#elif defined TCC_TARGET_ARM64
-# define REL_TYPE_DIRECT R_AARCH64_ABS64
-# define R_XXX_THUNKFIX R_AARCH64_ABS64
-# define R_XXX_RELATIVE R_AARCH64_RELATIVE
-# define R_XXX_FUNCCALL R_AARCH64_CALL26
-# define RSRC_RELTYPE 3
-# define IMAGE_FILE_MACHINE 0xAA64
-# define CHARACTERISTICS_EXE 0x0022
-# define CHARACTERISTICS_DLL 0x2022
-# define IMAGE_BASE_EXE 0x140000000ULL
-# define IMAGE_BASE_DLL 0x180000000ULL
-# define OS_VER 0x0602
-# define DLLCHARACTERISTICS 0x8160
-
 #elif defined TCC_TARGET_I386
 # define REL_TYPE_DIRECT R_386_32
 # define R_XXX_THUNKFIX R_386_32
@@ -1471,14 +1457,6 @@ static int pe_check_symbols(struct pe_info *pe)
                     write32le(p + 4, 0xE59CF000); // arm code ldr pc, [ip]
                     put_elf_reloc(symtab_section, text_section,
                         offset + 8, R_XXX_THUNKFIX, is->iat_index); // offset to IAT position
-#elif defined(TCC_TARGET_ARM64)
-                    p = section_ptr_add(text_section, 24);
-                    write32le(p + 0, 0x58000090); /* ldr x16, [pc, #16] */
-                    write32le(p + 4, 0xf9400210); /* ldr x16, [x16] */
-                    write32le(p + 8, 0xd61f0200); /* br x16 */
-                    write32le(p + 12, 0xd503201f); /* nop for alignment */
-                    put_elf_reloc(symtab_section, text_section,
-                        offset + 16, R_XXX_THUNKFIX, is->iat_index);
 #else
                     p = section_ptr_add(text_section, 8);
                     write16le(p, 0x25FF);
@@ -2003,85 +1981,9 @@ ST_FUNC void pe_add_unwind_data(unsigned start, unsigned end, unsigned stack)
     for (n = o + sizeof *p; o < n; o += sizeof p->BeginAddress)
         put_elf_reloc(symtab_section, pd, o, R_XXX_RELATIVE, s1->uw_sym);
 }
-
-#elif defined(TCC_TARGET_ARM64)
-/* ARM64 unwind codes:
-   save_fplr_x: 10iiiiii  - stp x29,lr,[sp,#-(i+1)*8]!
-   set_fp:      11100001  - mov x29,sp
-   alloc_s:     000iiiii  - sub sp,sp,#i*16 (up to 496 bytes)
-   alloc_m:     11000iii xxxxxxxx - sub sp,sp,#X*16 (up to 32KB)
-   end:         11100100  - end of unwind codes
-*/
-static Section *pe_add_unwind_info(TCCState *s1)
-{
-    Section *s;
-
-    if (NULL == s1->uw_pdata) {
-        s1->uw_pdata = find_section(s1, ".pdata");
-        s1->uw_pdata->sh_addralign = 4;
-    }
-    s = find_section(s1, ".xdata");
-    s->sh_addralign = 4;
-    if (0 == s1->uw_sym)
-        s1->uw_sym = put_elf_sym(symtab_section, 0, 0, 0, 0,
-                                  text_section->sh_num, ".uw_text_base");
-    if (0 == s1->uw_xsym)
-        s1->uw_xsym = put_elf_sym(symtab_section, 0, 0, 0, 0,
-                                  s->sh_num, ".uw_base");
-    return s;
-}
-
-ST_FUNC void pe_add_unwind_data(unsigned start, unsigned end, unsigned stack)
-{
-    TCCState *s1 = tcc_state;
-    Section *pd, *xd;
-    unsigned o, d, code_bytes, func_len;
-    unsigned char *q;
-    uint32_t header;
-    struct /* _RUNTIME_FUNCTION */ {
-        DWORD BeginAddress;
-        DWORD UnwindData;
-    } *p;
-
-    int epilog;
-
-    xd = pe_add_unwind_info(s1);
-    pd = s1->uw_pdata;
-
-    func_len = (end - start) >> 2;
-    code_bytes = 0;
-    epilog = code_bytes;
-    code_bytes += 3; /* set_fp, save_fplr_x, end */
-    code_bytes = (code_bytes + 3) & ~3;
-
-    section_ptr_add(xd, -xd->data_offset & 3);
-    d = xd->data_offset;
-    q = section_ptr_add(xd, 4 + code_bytes);
-
-    /* Full ARM64 xdata header: E=1 with one epilog and no exception handler. */
-    header = (func_len & 0x3ffff)
-        | 1 << 21
-        | (epilog & 0x1F) << 22
-        | (code_bytes >> 2) << 27
-        ;
-    write32le(q, header);
-    q += 4;
-    *q++ = 0xE1; /* set_fp */
-    *q++ = 0x9B; /* save_fplr_x: stp x29,lr,[sp,#-224]! */
-    *q++ = 0xE4; /* end */
-    while ((unsigned)(q - (xd->data + d + 4)) < code_bytes)
-        *q++ = 0xE3; /* nop padding */
-
-    o = pd->data_offset;
-    p = section_ptr_add(pd, sizeof *p);
-    p->BeginAddress = start;
-    p->UnwindData = d;
-    put_elf_reloc(symtab_section, pd, o, R_XXX_RELATIVE, s1->uw_sym);
-    put_elf_reloc(symtab_section, pd, o + 4, R_XXX_RELATIVE, s1->uw_xsym);
-}
 #endif
 /* ------------------------------------------------------------- */
-#if defined(TCC_TARGET_X86_64) || defined(TCC_TARGET_ARM64)
+#if defined(TCC_TARGET_X86_64)
 #define PE_STDSYM(n,s) n
 #else
 #define PE_STDSYM(n,s) "_" n s
@@ -2177,7 +2079,7 @@ static void pe_add_runtime(TCCState *s1, struct pe_info *pe)
 ST_FUNC int pe_setsubsy(TCCState *s1, const char *arg)
 {
     static const struct subsy { const char* p; int v; } x[] = {
-#if defined(TCC_TARGET_I386) || defined(TCC_TARGET_X86_64) || defined(TCC_TARGET_ARM64)
+#if defined(TCC_TARGET_I386) || defined(TCC_TARGET_X86_64)
         { "native", 1 },
         { "gui", 2 },
         { "windows", 2 },
@@ -2282,7 +2184,7 @@ ST_FUNC int pe_output_file(TCCState *s1, const char *filename)
         pe.thunk = data_section;
         pe_build_imports(&pe);
         s1->run_main = pe.start_symbol;
-#if defined(TCC_TARGET_X86_64) || defined(TCC_TARGET_ARM64)
+#if defined(TCC_TARGET_X86_64)
         s1->uw_pdata = find_section(s1, ".pdata");
 #endif
 #endif

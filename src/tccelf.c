@@ -1231,8 +1231,7 @@ static int prepare_dynamic_rel(TCCState *s1, Section *sr)
 {
     int count = 0;
 #if defined(TCC_TARGET_I386) || defined(TCC_TARGET_X86_64) || \
-    defined(TCC_TARGET_ARM) || defined(TCC_TARGET_ARM64) || \
-    defined(TCC_TARGET_RISCV64)
+    defined(TCC_TARGET_ARM) || defined(TCC_TARGET_RISCV64)
     ElfW_Rel *rel;
     for_each_elem(sr, 0, rel, ElfW_Rel) {
         int sym_index = ELFW(R_SYM)(rel->r_info);
@@ -1253,9 +1252,6 @@ static int prepare_dynamic_rel(TCCState *s1, Section *sr)
 #elif defined(TCC_TARGET_ARM)
         case R_ARM_ABS32:
         case R_ARM_TARGET1:
-#elif defined(TCC_TARGET_ARM64)
-        case R_AARCH64_ABS32:
-        case R_AARCH64_ABS64:
 #elif defined(TCC_TARGET_RISCV64)
         case R_RISCV_32:
         case R_RISCV_64:
@@ -1288,8 +1284,6 @@ static int prepare_dynamic_rel(TCCState *s1, Section *sr)
 	        break;
 	    }
 	}
-#elif defined(TCC_TARGET_ARM64)
-        case R_AARCH64_PREL32:
 #endif
             if (s1->output_type != TCC_OUTPUT_DLL)
                 break;
@@ -1418,7 +1412,7 @@ static struct sym_attr * put_got_entry(TCCState *s1, int dyn_reloc_type,
 
 /* build GOT and PLT entries */
 /* Two passes because R_JMP_SLOT should become first. Some targets
-   (arm, arm64) do not allow mixing R_JMP_SLOT and R_GLOB_DAT. */
+   (arm) do not allow mixing R_JMP_SLOT and R_GLOB_DAT. */
 ST_FUNC void build_got_entries(TCCState *s1, int got_sym)
 {
     Section *s;
@@ -2648,8 +2642,8 @@ static void fill_dynamic(TCCState *s1, struct dyn_inf *dyninf)
 /* Remove gaps between RELX sections.
    These gaps are a result of final_sections_reloc. Here some relocs are removed.
    The gaps are then filled with 0 in tcc_output_elf. The 0 is intepreted as
-   R_...NONE reloc. This does work on most targets but on OpenBSD/arm64 this
-   is illegal. OpenBSD/arm64 does not support R_...NONE reloc. */
+   R_...NONE reloc. This does work on most targets but on OpenBSD this
+   is illegal. OpenBSD does not support R_...NONE reloc. */
 static void update_reloc_sections(TCCState *s1, struct dyn_inf *dyninf)
 {
     int i;
@@ -3452,7 +3446,7 @@ invalid:
         if (!strcmp(sh_name, ".note.GNU-stack"))
             s1->seen_execstack |=
                 SHF_ALLOC | (s->sh_flags & (SHF_WRITE|SHF_EXECINSTR));
-#if defined TCC_TARGET_ARM || defined TCC_TARGET_ARM64 || defined TCC_TARGET_RISCV64
+#if defined TCC_TARGET_ARM || defined TCC_TARGET_RISCV64
         /* align code sections to instruction lenght */
         /* This is needed if we compile a c file after this */
         if (s->sh_flags & SHF_EXECINSTR)

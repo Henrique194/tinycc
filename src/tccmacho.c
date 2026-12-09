@@ -31,7 +31,7 @@
    to setup our own crt code.  We're not using lazy linking, so even function
    calls are resolved at startup.  */
 
-#if !defined TCC_TARGET_X86_64 && !defined TCC_TARGET_ARM64
+#if !defined TCC_TARGET_X86_64
 #error Platform not supported
 #endif
 
@@ -609,39 +609,6 @@ static void tcc_macho_add_destructor(TCCState *s1)
     ptr = section_ptr_add(text_section, 2);
     ptr[0] = 0x5d;  // pop   %rbp
     ptr[1] = 0xc3;  // ret
-#elif defined TCC_TARGET_ARM64
-    ptr = section_ptr_add(text_section, 8);
-    write32le(ptr, 0xa9bf7bfd);     // stp     x29, x30, [sp, #-16]!
-    write32le(ptr + 4, 0x910003fd); // mov     x29, sp
-    for_each_elem(s->reloc, 0, rel, ElfW_Rel) {
-        int sym_index = ELFW(R_SYM)(rel->r_info);
-
-        ptr = section_ptr_add(text_section, 24);
-        put_elf_reloc(s1->symtab, text_section, 
-		      text_section->data_offset - 24,
-		      R_AARCH64_ADR_PREL_PG_HI21, sym_index);
-        write32le(ptr, 0x90000000);      // adrp x0, destructor@page
-        put_elf_reloc(s1->symtab, text_section,
-		      text_section->data_offset - 20,
-		      R_AARCH64_LDST8_ABS_LO12_NC, sym_index);
-        write32le(ptr + 4, 0x91000000);  // add x0,x0,destructor@pageoff
-        write32le(ptr + 8, 0xd2800001);  // mov x1, #0
-        put_elf_reloc(s1->symtab, text_section, 
-		      text_section->data_offset - 12,
-		      R_AARCH64_ADR_PREL_PG_HI21, mh_execute_header);
-        write32le(ptr + 12, 0x90000002);      // adrp x2, mh_execute_header@page
-        put_elf_reloc(s1->symtab, text_section,
-		      text_section->data_offset - 8,
-		      R_AARCH64_LDST8_ABS_LO12_NC, mh_execute_header);
-        write32le(ptr + 16, 0x91000042);  // add x2,x2,mh_execute_header@pageoff
-        put_elf_reloc(s1->symtab, text_section,
-		      text_section->data_offset - 4,
-		      R_AARCH64_CALL26, at_exit_sym);
-	write32le(ptr + 20, 0x94000000); // bl __cxa_atexit
-    }
-    ptr = section_ptr_add(text_section, 8);
-    write32le(ptr, 0xa8c17bfd);     // ldp     x29, x30, [sp], #16
-    write32le(ptr + 4, 0xd65f03c0); // ret
 #endif
     s->reloc->data_offset = s->data_offset = 0;
     s->sh_flags &= ~SHF_ALLOC;
@@ -710,8 +677,6 @@ static void check_relocs(TCCState *s1, struct macho *mo)
                         if (sym->st_shndx == SHN_UNDEF
 #ifdef TCC_TARGET_X86_64
                             && type == R_X86_64_GOTPCREL
-#elif defined TCC_TARGET_ARM64
-                            && type == R_AARCH64_ADR_GOT_PAGE
 #endif
                             ) {
 			    attr->plt_offset = -mo->n_bind_rebase - 2;
@@ -741,22 +706,6 @@ static void check_relocs(TCCState *s1, struct macho *mo)
                         put_elf_reloc(s1->symtab, mo->stubs,
                                       attr->plt_offset + 2,
                                       R_X86_64_GOTPCREL, sym_index);
-#elif defined TCC_TARGET_ARM64
-                        if (type != R_AARCH64_CALL26)
-                             continue;
-                        jmp = section_ptr_add(mo->stubs, 12);
-                        put_elf_reloc(s1->symtab, mo->stubs,
-                                      attr->plt_offset,
-                                      R_AARCH64_ADR_GOT_PAGE, sym_index);
-                        write32le(jmp, // adrp x16, #sym
-                                  0x90000010);
-                        put_elf_reloc(s1->symtab, mo->stubs,
-                                      attr->plt_offset + 4,
-                                      R_AARCH64_LD64_GOT_LO12_NC, sym_index);
-                        write32le(jmp + 4, // ld x16,[x16, #sym]
-                                  0xf9400210);
-                        write32le(jmp + 8, // br x16
-                                  0xd61f0200);
 #endif
 			bind_rebase_add(mo, 1, s1->got->reloc->sh_info, &save_rel, attr);
                         pi = section_ptr_add(mo->indirsyms, sizeof(*pi));
@@ -811,22 +760,6 @@ static void check_relocs(TCCState *s1, struct macho *mo)
     put_elf_reloca(s1->symtab, mo->stub_helper, 11,
 		   R_X86_64_GOTPCREL, mo->dyld_stub_binder, -4);
     jmp[15] = 0x90; /* nop */
-#elif defined TCC_TARGET_ARM64
-    jmp = section_ptr_add(mo->stub_helper, 24);
-    put_elf_reloc(s1->symtab, mo->stub_helper, 0,
-		  R_AARCH64_ADR_PREL_PG_HI21, mo->dyld_private);
-    write32le(jmp, 0x90000011); // adrp x17, _dyld_private@page
-    put_elf_reloc(s1->symtab, mo->stub_helper, 4,
-		  R_AARCH64_LDST64_ABS_LO12_NC, mo->dyld_private);
-    write32le(jmp + 4, 0x91000231); // add x17,x17,_dyld_private@pageoff
-    write32le(jmp + 8, 0xa9bf47f0); // stp x16/x17, [sp, #-16]!
-    put_elf_reloc(s1->symtab, mo->stub_helper, 12,
-		  R_AARCH64_ADR_GOT_PAGE, mo->dyld_stub_binder);
-    write32le(jmp + 12, 0x90000010); // adrp x16, dyld_stub_binder@page
-    put_elf_reloc(s1->symtab, mo->stub_helper, 16,
-		  R_AARCH64_LD64_GOT_LO12_NC, mo->dyld_stub_binder);
-    write32le(jmp + 16, 0xf9400210); // ldr x16,[x16,dyld_stub_binder@pageoff]
-    write32le(jmp + 20, 0xd61f0200); // br x16
 #endif
     
     goti = NULL;
@@ -867,8 +800,6 @@ static void check_relocs(TCCState *s1, struct macho *mo)
 			if (sym->st_shndx == SHN_UNDEF
 #ifdef TCC_TARGET_X86_64
 			    && type == R_X86_64_GOTPCREL
-#elif defined TCC_TARGET_ARM64
-			    && type == R_AARCH64_ADR_GOT_PAGE
 #endif
 			    ) {
 			    mo->bind =
@@ -911,44 +842,6 @@ static void check_relocs(TCCState *s1, struct macho *mo)
 				       mo->la_symbol_ptr->data_offset,
 				       R_DATA_PTR, mo->helpsym,
 				       mo->stub_helper->data_offset - 10);
-			section_ptr_add(mo->la_symbol_ptr, PTR_SIZE);
-#elif defined TCC_TARGET_ARM64
-			if (type != R_AARCH64_CALL26)
-			     continue;
-			/* __stubs */
-                        jmp = section_ptr_add(mo->stubs, 12);
-                        put_elf_reloca(s1->symtab, mo->stubs,
-                                       mo->stubs->data_offset - 12,
-                                       R_AARCH64_ADR_PREL_PG_HI21, mo->lasym,
-				       mo->la_symbol_ptr->data_offset);
-                        write32le(jmp, // adrp x16, __la_symbol_ptr@page
-                                  0x90000010);
-                        put_elf_reloca(s1->symtab, mo->stubs,
-                                       mo->stubs->data_offset - 8,
-                                       R_AARCH64_LDST64_ABS_LO12_NC, mo->lasym,
-				       mo->la_symbol_ptr->data_offset);
-                        write32le(jmp + 4, // ldr x16,[x16, __la_symbol_ptr@pageoff]
-                                  0xf9400210);
-                        write32le(jmp + 8, // br x16
-                                  0xd61f0200);
-
-			/* __stub_helper */
-			bind_offset = mo->stub_helper->data_offset + 8;
-                        jmp = section_ptr_add(mo->stub_helper, 12);
-                        write32le(jmp + 0, // ldr  w16, l0
-                                  0x18000050);
-                        write32le(jmp + 4, // b stubHelperHeader
-                                  0x14000000 +
-				  ((-(mo->stub_helper->data_offset - 8) / 4) &
-				   0x3ffffff));
-                        write32le(jmp + 8, 0); // l0: .long bind_offset
-
-			/* __la_symbol_ptr */
-			la_symbol_offset = mo->la_symbol_ptr->data_offset;
-                        put_elf_reloca(s1->symtab, mo->la_symbol_ptr,
-				       mo->la_symbol_ptr->data_offset,
-				       R_DATA_PTR, mo->helpsym,
-				       mo->stub_helper->data_offset - 12);
 			section_ptr_add(mo->la_symbol_ptr, PTR_SIZE);
 #endif
                         mo->s_lazy_bind =
@@ -1829,8 +1722,6 @@ static void collect_sections(TCCState *s1, struct macho *mo, const char *filenam
 		if (sk == sk_stubs)
 #ifdef TCC_TARGET_X86_64
 	    	    sec->reserved2 = 6;
-#elif defined TCC_TARGET_ARM64
-	    	    sec->reserved2 = 12;
 #endif
 		if (sk == sk_nl_ptr)
 	    	    sec->reserved1 = mo->nr_plt;
@@ -1966,9 +1857,6 @@ static void macho_write(TCCState *s1, struct macho *mo, FILE *fp)
 #ifdef TCC_TARGET_X86_64
     mo->mh.mh.cputype = CPU_TYPE_X86_64;
     mo->mh.mh.cpusubtype = CPU_SUBTYPE_LIB64 | CPU_SUBTYPE_X86_ALL;
-#elif defined TCC_TARGET_ARM64
-    mo->mh.mh.cputype = CPU_TYPE_ARM64;
-    mo->mh.mh.cpusubtype = CPU_SUBTYPE_ARM64_ALL;
 #endif
     if (s1->output_type == TCC_OUTPUT_EXE) {
         mo->mh.mh.filetype = MH_EXECUTE;
@@ -2377,9 +2265,6 @@ ST_FUNC int macho_load_dll(TCCState * s1, int fd, const char* filename, int lev)
 #ifdef TCC_TARGET_X86_64
           if (SWAP(fa[i].cputype) == CPU_TYPE_X86_64
               && SWAP(fa[i].cpusubtype) == CPU_SUBTYPE_X86_ALL)
-#elif defined TCC_TARGET_ARM64
-          if (SWAP(fa[i].cputype) == CPU_TYPE_ARM64
-              && SWAP(fa[i].cpusubtype) == CPU_SUBTYPE_ARM64_ALL)
 #endif
             break;
         if (i == SWAP(fh.nfat_arch)) {

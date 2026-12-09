@@ -37,10 +37,6 @@
 #include "arm-gen.c"
 #include "arm-link.c"
 #include "arm-asm.c"
-#elif defined(TCC_TARGET_ARM64)
-#include "arm64-gen.c"
-#include "arm64-link.c"
-#include "arm64-asm.c"
 #elif defined(TCC_TARGET_C67)
 #include "c67-gen.c"
 #include "c67-link.c"
@@ -899,7 +895,7 @@ LIBTCCAPI TCCState *tcc_new(void)
 #ifdef TCC_ARM_HARDFLOAT
     s->float_abi = ARM_HARD_FLOAT;
 #endif
-#if defined TCC_TARGET_ARM64 && defined TCC_TARGET_PE
+#if defined TCC_TARGET_PE
     s->pe_dll_characteristics = 0x8160;
 #endif
 #ifdef CONFIG_NEW_DTAGS
@@ -1781,8 +1777,6 @@ static const char dumpmachine_str[] =
     "c67"
 #elif defined TCC_TARGET_ARM
     "arm"
-#elif defined TCC_TARGET_ARM64
-    "aarch64"
 #elif defined TCC_TARGET_RISCV64
     "riscv64"
 #endif

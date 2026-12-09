@@ -3,6 +3,7 @@ cmake_minimum_required(VERSION 3.16)
 set(TCC_VERSION "0.9.28")
 project(tcc VERSION "${TCC_VERSION}" LANGUAGES C)
 set(CMAKE_C_STANDARD 23)
+set(SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
 include(GNUInstallDirs)
 
@@ -183,7 +184,7 @@ endif()
 
 set(TCC_EXTRA_DEPS "")
 if(TCC_PREDEFS)
-  add_executable(c2str_tool EXCLUDE_FROM_ALL "${CMAKE_CURRENT_SOURCE_DIR}/conftest.c")
+  add_executable(c2str_tool EXCLUDE_FROM_ALL "${SRC_DIR}/conftest.c")
   target_compile_definitions(c2str_tool PRIVATE C2STR)
 
   set(TCCDEFS_OUT "${CMAKE_CURRENT_BINARY_DIR}/tccdefs_.h")
@@ -302,7 +303,7 @@ endfunction()
 # Native libtcc and tcc executable
 # --------------------------------------------------------------------------
 tcc_get_target_info("${TCC_NATIVE_TARGET}" NATIVE_LIB_SRCS NATIVE_TARGET_DEFS)
-list(TRANSFORM NATIVE_LIB_SRCS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+list(TRANSFORM NATIVE_LIB_SRCS PREPEND "${SRC_DIR}/")
 
 if(BUILD_SHARED_LIBTCC)
   set(_libtcc_type SHARED)
@@ -347,7 +348,7 @@ elseif(TCC_ARCH STREQUAL "x86_64" AND CMAKE_C_COMPILER_ID MATCHES "Clang|AppleCl
   set_target_properties(libtcc PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endif()
 
-add_executable(tcc "${CMAKE_CURRENT_SOURCE_DIR}/tcc.c")
+add_executable(tcc "${SRC_DIR}/tcc.c")
 target_include_directories(tcc PRIVATE
   "${CMAKE_CURRENT_BINARY_DIR}"
   "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -413,7 +414,7 @@ if(TCC_BUILD_CROSS)
 
       set(_x_exe "${XTGT}-tcc")
       add_executable("${_x_exe}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tcc.c"
+        "${SRC_DIR}/tcc.c"
         ${_x_srcs}
       )
       target_include_directories("${_x_exe}" PRIVATE

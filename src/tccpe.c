@@ -43,21 +43,6 @@
 # define DLLCHARACTERISTICS 0
 # define OS_VER 0x0400
 
-#elif defined TCC_TARGET_ARM
-# define REL_TYPE_DIRECT R_ARM_ABS32
-# define R_XXX_THUNKFIX R_ARM_ABS32
-# define R_XXX_RELATIVE R_ARM_RELATIVE
-# define R_XXX_FUNCCALL R_ARM_PC24
-# define R_XXX_FUNCCALL2 R_ARM_ABS32
-# define RSRC_RELTYPE 7 /* ??? (not tested) */
-# define IMAGE_FILE_MACHINE 0x01C0
-# define CHARACTERISTICS_EXE 0x010F
-# define CHARACTERISTICS_DLL 0x230F
-# define IMAGE_BASE_EXE 0x00100000
-# define IMAGE_BASE_DLL 0x10000000
-# define DLLCHARACTERISTICS 0
-# define OS_VER 0x0400
-
 #elif defined TCC_TARGET_I386
 # define REL_TYPE_DIRECT R_386_32
 # define R_XXX_THUNKFIX R_386_32
@@ -1451,13 +1436,6 @@ static int pe_check_symbols(struct pe_info *pe)
                     is->thk_offset = offset;
 
                     /* add the 'jmp IAT[x]' instruction */
-#ifdef TCC_TARGET_ARM
-                    p = section_ptr_add(text_section, 8+4); // room for code and address
-                    write32le(p + 0, 0xE59FC000); // arm code ldr ip, [pc] ; PC+8+0 = 0001xxxx
-                    write32le(p + 4, 0xE59CF000); // arm code ldr pc, [ip]
-                    put_elf_reloc(symtab_section, text_section,
-                        offset + 8, R_XXX_THUNKFIX, is->iat_index); // offset to IAT position
-#else
                     p = section_ptr_add(text_section, 8);
                     write16le(p, 0x25FF);
 #ifdef TCC_TARGET_X86_64
@@ -1465,7 +1443,6 @@ static int pe_check_symbols(struct pe_info *pe)
 #endif
                     put_elf_reloc(symtab_section, text_section, 
                         offset + 2, R_XXX_THUNKFIX, is->iat_index);
-#endif
                 }
                 /* tcc_realloc might have altered sym's address */
                 sym = (ElfW(Sym) *)symtab_section->data + sym_index;
@@ -2089,8 +2066,6 @@ ST_FUNC int pe_setsubsy(TCCState *s1, const char *arg)
         { "efiboot", 11 },
         { "efiruntime", 12 },
         { "efirom", 13 },
-#elif defined(TCC_TARGET_ARM)
-        { "wince", 9 },
 #endif
         { 0, -1 }};
     const struct subsy *y;
@@ -2113,15 +2088,10 @@ static void pe_set_options(TCCState * s1, struct pe_info *pe)
         pe->imagebase = IMAGE_BASE_EXE;
     }
 
-#if defined(TCC_TARGET_ARM)
-    /* we use "console" subsystem by default */
-    pe->subsystem = 9;
-#else
     if (PE_DLL == pe->type || PE_GUI == pe->type)
         pe->subsystem = 2;
     else
         pe->subsystem = 3;
-#endif
     /* Allow override via -Wl,-subsystem=... option */
     if (s1->pe_subsystem != 0)
         pe->subsystem = s1->pe_subsystem;

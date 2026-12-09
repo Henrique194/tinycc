@@ -129,9 +129,6 @@ static const char help2[] =
     "  test-coverage                 create code coverage code\n"
     "-m... target specific options:\n"
     "  ms-bitfields                  use MSVC bitfield layout\n"
-#ifdef TCC_TARGET_ARM
-    "  float-abi                     hard/softfp on arm\n"
-#endif
 #ifdef TCC_TARGET_X86_64
     "  no-sse                        disable floats on x86_64\n"
 #endif
@@ -180,14 +177,6 @@ static const char version[] =
         "x86_64"
 #elif defined TCC_TARGET_C67
         "C67"
-#elif defined TCC_TARGET_ARM
-        "ARM"
-# ifdef TCC_ARM_EABI
-        " eabi"
-#  ifdef TCC_ARM_HARDFLOAT
-        "hf"
-#  endif
-# endif
 #elif defined TCC_TARGET_RISCV64
         "riscv64"
 #endif

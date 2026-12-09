@@ -1,0 +1,534 @@
+cmake_minimum_required(VERSION 3.16)
+
+set(TCC_VERSION "0.9.28")
+project(tcc VERSION "${TCC_VERSION}" LANGUAGES C)
+set(CMAKE_C_STANDARD 23)
+
+include(GNUInstallDirs)
+
+# --------------------------------------------------------------------------
+# Options
+# --------------------------------------------------------------------------
+option(BUILD_SHARED_LIBTCC "Build libtcc as a shared library instead of static" OFF)
+option(TCC_ENABLE_RPATH "Enable rpath when building shared libtcc" ON)
+option(TCC_BUILD_CROSS "Also build cross-compiler targets" OFF)
+option(TCC_ONE_SOURCE "Compile libtcc sources as one unity build" ON)
+option(TCC_PREDEFS "Generate tccdefs_.h from include/tccdefs.h" ON)
+option(TCC_WITH_SELINUX "Use mmap for executable memory (tcc -run)" OFF)
+option(TCC_STRIP_BINARIES "Strip binaries during install" OFF)
+option(TCC_BUILD_DOCS "Build documentation (makeinfo / perl / pod2man)" OFF)
+
+set(TCC_CROSS_TARGETS "" CACHE STRING
+  "Semicolon-separated list of cross targets (e.g. x86_64;arm64;x86_64-win32)")
+set(TCC_SYSINCLUDEPATHS "" CACHE STRING "System include paths for TCC")
+set(TCC_LIBPATHS "" CACHE STRING "Library paths for TCC")
+set(TCC_CRTPREFIX "" CACHE STRING "CRT prefix paths for TCC")
+set(TCC_ELFINTERP "" CACHE STRING "ELF interpreter path for TCC")
+set(TCC_TRIPLET "" CACHE STRING "Target triplet for TCC")
+set(TCC_SWITCHES "" CACHE STRING "Implicit switches passed to TCC")
+set(TCC_SYSROOT "" CACHE STRING "Sysroot prefix for TCC")
+set(TCC_OS_RELEASE "${CMAKE_SYSTEM_VERSION}" CACHE STRING "Target OS release")
+
+# --------------------------------------------------------------------------
+# Architecture & OS normalization
+# --------------------------------------------------------------------------
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _proc_lc)
+if(_proc_lc MATCHES "^(x86|i[3-6]86|i86pc|bepc)")
+  set(TCC_ARCH "i386")
+elseif(_proc_lc MATCHES "^(x86_64|amd64|x64)")
+  set(TCC_ARCH "x86_64")
+elseif(_proc_lc MATCHES "^(aarch64|arm64)")
+  set(TCC_ARCH "arm64")
+elseif(_proc_lc MATCHES "^arm")
+  set(TCC_ARCH "arm")
+elseif(_proc_lc MATCHES "^riscv64")
+  set(TCC_ARCH "riscv64")
+elseif(_proc_lc MATCHES "^(ppc|powerpc)")
+  set(TCC_ARCH "ppc")
+elseif(_proc_lc MATCHES "^mips")
+  set(TCC_ARCH "mips")
+elseif(_proc_lc MATCHES "^s390")
+  set(TCC_ARCH "s390")
+else()
+  set(TCC_ARCH "${_proc_lc}")
+endif()
+
+if(WIN32 OR MINGW OR CYGWIN)
+  set(TCC_IS_WIN32 TRUE)
+  if(TCC_ARCH STREQUAL "arm64")
+    set(TCC_NATIVE_TARGET "arm64-win32")
+  elseif(TCC_ARCH STREQUAL "arm")
+    set(TCC_NATIVE_TARGET "arm-wince")
+  else()
+    set(TCC_NATIVE_TARGET "${TCC_ARCH}-win32")
+  endif()
+elseif(APPLE)
+  set(TCC_IS_WIN32 FALSE)
+  set(TCC_NATIVE_TARGET "${TCC_ARCH}-osx")
+else()
+  set(TCC_IS_WIN32 FALSE)
+  set(TCC_NATIVE_TARGET "${TCC_ARCH}")
+endif()
+
+# --------------------------------------------------------------------------
+# Compiler flags & platform libraries
+# --------------------------------------------------------------------------
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION MATCHES "^4\\.[5-9]")
+  add_compile_definitions(_FORTIFY_SOURCE=0)
+endif()
+
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND NOT MSVC)
+  add_compile_options(-g)
+  add_link_options(-g)
+endif()
+
+set(TCC_EXTRA_LIBS "")
+if(NOT TCC_IS_WIN32)
+  find_library(LIBM_LIB m)
+  if(LIBM_LIB)
+    list(APPEND TCC_EXTRA_LIBS "${LIBM_LIB}")
+  endif()
+  set(THREADS_PREFER_PTHREAD_FLAG ON)
+  find_package(Threads QUIET)
+  if(TARGET Threads::Threads)
+    list(APPEND TCC_EXTRA_LIBS Threads::Threads)
+  endif()
+  if(NOT APPLE AND NOT CMAKE_SYSTEM_NAME MATCHES "BSD")
+    list(APPEND TCC_EXTRA_LIBS "${CMAKE_DL_LIBS}")
+  endif()
+endif()
+
+if(APPLE AND NOT CMAKE_C_COMPILER_ID STREQUAL "TinyCC")
+  add_link_options(-Wl,-flat_namespace)
+  if(CMAKE_C_COMPILER_VERSION VERSION_LESS "15.0")
+    add_link_options(-Wl,-undefined,warning)
+  endif()
+endif()
+
+# Git version metadata
+set(TCC_GITHASH_DEFINE "")
+find_package(Git QUIET)
+if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" rev-parse --abbrev-ref HEAD
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    OUTPUT_VARIABLE _git_branch OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+  )
+  if(_git_branch AND NOT _git_branch STREQUAL "HEAD")
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" log -1 --date=short --pretty=format:%cd\ ${_git_branch}@%h
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      OUTPUT_VARIABLE _git_info OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+    )
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" diff --quiet
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      RESULT_VARIABLE _git_dirty
+    )
+    set(_dirty_mark "")
+    if(NOT _git_dirty EQUAL 0)
+      set(_dirty_mark "*")
+    endif()
+    if(_git_info)
+      set(TCC_GITHASH_DEFINE "TCC_GITHASH=\"${_git_info}${_dirty_mark}\"")
+    endif()
+  endif()
+endif()
+
+# --------------------------------------------------------------------------
+# Generate config.h (and optional tccdefs_.h)
+# --------------------------------------------------------------------------
+set(TCC_GENERATED_H "${CMAKE_CURRENT_BINARY_DIR}/config.h")
+file(WRITE "${TCC_GENERATED_H}" "/* Automatically generated by CMake - do not modify */\n")
+file(APPEND "${TCC_GENERATED_H}" "#define TCC_VERSION \"${PROJECT_VERSION}\"\n")
+file(APPEND "${TCC_GENERATED_H}" "#define CC_NAME CC_${CMAKE_C_COMPILER_ID}\n")
+if(TCC_PREDEFS)
+  file(APPEND "${TCC_GENERATED_H}" "#define CONFIG_TCC_PREDEFS 1\n")
+else()
+  file(APPEND "${TCC_GENERATED_H}" "#define CONFIG_TCC_PREDEFS 0\n")
+endif()
+
+if(TCC_WITH_SELINUX)
+  file(APPEND "${TCC_GENERATED_H}" "#define CONFIG_SELINUX 1\n")
+endif()
+if(NOT TCC_SYSINCLUDEPATHS STREQUAL "")
+  file(APPEND "${TCC_GENERATED_H}" "#define CONFIG_TCC_SYSINCLUDEPATHS \"${TCC_SYSINCLUDEPATHS}\"\n")
+endif()
+if(NOT TCC_LIBPATHS STREQUAL "")
+  file(APPEND "${TCC_GENERATED_H}" "#define CONFIG_TCC_LIBPATHS \"${TCC_LIBPATHS}\"\n")
+endif()
+if(NOT TCC_CRTPREFIX STREQUAL "")
+  file(APPEND "${TCC_GENERATED_H}" "#define CONFIG_TCC_CRTPREFIX \"${TCC_CRTPREFIX}\"\n")
+endif()
+if(NOT TCC_ELFINTERP STREQUAL "")
+  file(APPEND "${TCC_GENERATED_H}" "#define CONFIG_TCC_ELFINTERP \"${TCC_ELFINTERP}\"\n")
+endif()
+if(NOT TCC_TRIPLET STREQUAL "")
+  file(APPEND "${TCC_GENERATED_H}" "#define CONFIG_TRIPLET \"${TCC_TRIPLET}\"\n")
+endif()
+if(NOT TCC_OS_RELEASE STREQUAL "")
+  file(APPEND "${TCC_GENERATED_H}" "#define CONFIG_OS_RELEASE \"${TCC_OS_RELEASE}\"\n")
+endif()
+if(NOT TCC_SWITCHES STREQUAL "")
+  file(APPEND "${TCC_GENERATED_H}" "#define CONFIG_TCC_SWITCHES \"${TCC_SWITCHES}\"\n")
+endif()
+if(NOT TCC_SYSROOT STREQUAL "")
+  file(APPEND "${TCC_GENERATED_H}" "#ifndef CONFIG_SYSROOT\n#define CONFIG_SYSROOT \"${TCC_SYSROOT}\"\n#endif\n")
+endif()
+if(NOT TCC_IS_WIN32)
+  file(APPEND "${TCC_GENERATED_H}" "#ifndef CONFIG_TCCDIR\n#define CONFIG_TCCDIR \"${CMAKE_INSTALL_FULL_LIBDIR}/tcc\"\n#endif\n")
+endif()
+
+set(TCC_EXTRA_DEPS "")
+if(TCC_PREDEFS)
+  add_executable(c2str_tool EXCLUDE_FROM_ALL "${CMAKE_CURRENT_SOURCE_DIR}/conftest.c")
+  target_compile_definitions(c2str_tool PRIVATE C2STR)
+
+  set(TCCDEFS_OUT "${CMAKE_CURRENT_BINARY_DIR}/tccdefs_.h")
+  add_custom_command(
+    OUTPUT "${TCCDEFS_OUT}"
+    COMMAND c2str_tool "${CMAKE_CURRENT_SOURCE_DIR}/include/tccdefs.h" "${TCCDEFS_OUT}"
+    DEPENDS c2str_tool "${CMAKE_CURRENT_SOURCE_DIR}/include/tccdefs.h"
+    VERBATIM
+  )
+  add_custom_target(generate_tccdefs DEPENDS "${TCCDEFS_OUT}")
+  list(APPEND TCC_EXTRA_DEPS generate_tccdefs)
+endif()
+
+# --------------------------------------------------------------------------
+# Target definitions & source sets
+# --------------------------------------------------------------------------
+set(TCC_CORE_SRC
+  tcctools.c
+  libtcc.c
+  tccpp.c
+  tccgen.c
+  tccdbg.c
+  tccelf.c
+  tccasm.c
+  tccrun.c
+)
+
+function(tcc_get_target_info TARGET_NAME OUT_SRCS OUT_DEFS)
+  set(srcs ${TCC_CORE_SRC})
+  set(defs "")
+
+  if(TARGET_NAME STREQUAL "i386")
+    list(APPEND srcs i386-gen.c i386-link.c i386-asm.c)
+    list(APPEND defs TCC_TARGET_I386)
+  elseif(TARGET_NAME STREQUAL "i386-win32")
+    list(APPEND srcs i386-gen.c i386-link.c i386-asm.c tccpe.c)
+    list(APPEND defs TCC_TARGET_I386 TCC_TARGET_PE)
+  elseif(TARGET_NAME STREQUAL "i386-OpenBSD")
+    list(APPEND srcs i386-gen.c i386-link.c i386-asm.c)
+    list(APPEND defs TCC_TARGET_I386 TARGETOS_OpenBSD)
+  elseif(TARGET_NAME STREQUAL "x86_64")
+    list(APPEND srcs x86_64-gen.c x86_64-link.c i386-asm.c)
+    list(APPEND defs TCC_TARGET_X86_64)
+  elseif(TARGET_NAME STREQUAL "x86_64-win32")
+    list(APPEND srcs x86_64-gen.c x86_64-link.c i386-asm.c tccpe.c)
+    list(APPEND defs TCC_TARGET_X86_64 TCC_TARGET_PE)
+  elseif(TARGET_NAME STREQUAL "x86_64-osx")
+    list(APPEND srcs x86_64-gen.c x86_64-link.c i386-asm.c tccmacho.c)
+    list(APPEND defs TCC_TARGET_X86_64 TCC_TARGET_MACHO)
+  elseif(TARGET_NAME STREQUAL "x86_64-FreeBSD")
+    list(APPEND srcs x86_64-gen.c x86_64-link.c i386-asm.c)
+    list(APPEND defs TCC_TARGET_X86_64 TARGETOS_FreeBSD)
+  elseif(TARGET_NAME STREQUAL "x86_64-NetBSD")
+    list(APPEND srcs x86_64-gen.c x86_64-link.c i386-asm.c)
+    list(APPEND defs TCC_TARGET_X86_64 TARGETOS_NetBSD)
+  elseif(TARGET_NAME STREQUAL "x86_64-OpenBSD")
+    list(APPEND srcs x86_64-gen.c x86_64-link.c i386-asm.c)
+    list(APPEND defs TCC_TARGET_X86_64 TARGETOS_OpenBSD)
+  elseif(TARGET_NAME STREQUAL "arm")
+    list(APPEND srcs arm-gen.c arm-link.c arm-asm.c)
+    list(APPEND defs TCC_TARGET_ARM TCC_ARM_VFP TCC_ARM_EABI TCC_ARM_HARDFLOAT)
+  elseif(TARGET_NAME STREQUAL "arm-fpa")
+    list(APPEND srcs arm-gen.c arm-link.c arm-asm.c)
+    list(APPEND defs TCC_TARGET_ARM)
+  elseif(TARGET_NAME STREQUAL "arm-fpa-ld")
+    list(APPEND srcs arm-gen.c arm-link.c arm-asm.c)
+    list(APPEND defs TCC_TARGET_ARM LDOUBLE_SIZE=12)
+  elseif(TARGET_NAME STREQUAL "arm-vfp")
+    list(APPEND srcs arm-gen.c arm-link.c arm-asm.c)
+    list(APPEND defs TCC_TARGET_ARM TCC_ARM_VFP)
+  elseif(TARGET_NAME STREQUAL "arm-eabi")
+    list(APPEND srcs arm-gen.c arm-link.c arm-asm.c)
+    list(APPEND defs TCC_TARGET_ARM TCC_ARM_VFP TCC_ARM_EABI)
+  elseif(TARGET_NAME STREQUAL "arm-eabihf")
+    list(APPEND srcs arm-gen.c arm-link.c arm-asm.c)
+    list(APPEND defs TCC_TARGET_ARM TCC_ARM_VFP TCC_ARM_EABI TCC_ARM_HARDFLOAT)
+  elseif(TARGET_NAME STREQUAL "arm-NetBSD")
+    list(APPEND srcs arm-gen.c arm-link.c arm-asm.c)
+    list(APPEND defs TCC_TARGET_ARM TCC_ARM_VFP TCC_ARM_EABI TCC_ARM_HARDFLOAT TARGETOS_NetBSD)
+  elseif(TARGET_NAME STREQUAL "arm-wince")
+    list(APPEND srcs arm-gen.c arm-link.c arm-asm.c tccpe.c)
+    list(APPEND defs TCC_TARGET_ARM TCC_ARM_VFP TCC_ARM_EABI TCC_ARM_HARDFLOAT TCC_TARGET_PE)
+  elseif(TARGET_NAME STREQUAL "arm64")
+    list(APPEND srcs arm64-gen.c arm64-link.c arm64-asm.c)
+    list(APPEND defs TCC_TARGET_ARM64)
+  elseif(TARGET_NAME STREQUAL "arm64-osx")
+    list(APPEND srcs arm64-gen.c arm64-link.c arm64-asm.c tccmacho.c)
+    list(APPEND defs TCC_TARGET_ARM64 TCC_TARGET_MACHO)
+  elseif(TARGET_NAME STREQUAL "arm64-FreeBSD")
+    list(APPEND srcs arm64-gen.c arm64-link.c arm64-asm.c)
+    list(APPEND defs TCC_TARGET_ARM64 TARGETOS_FreeBSD)
+  elseif(TARGET_NAME STREQUAL "arm64-NetBSD")
+    list(APPEND srcs arm64-gen.c arm64-link.c arm64-asm.c)
+    list(APPEND defs TCC_TARGET_ARM64 TARGETOS_NetBSD)
+  elseif(TARGET_NAME STREQUAL "arm64-OpenBSD")
+    list(APPEND srcs arm64-gen.c arm64-link.c arm64-asm.c)
+    list(APPEND defs TCC_TARGET_ARM64 TARGETOS_OpenBSD)
+  elseif(TARGET_NAME STREQUAL "arm64-win32")
+    list(APPEND srcs arm64-gen.c arm64-link.c arm64-asm.c tccpe.c)
+    list(APPEND defs TCC_TARGET_ARM64 TCC_TARGET_PE)
+  elseif(TARGET_NAME STREQUAL "riscv64")
+    list(APPEND srcs riscv64-gen.c riscv64-link.c riscv64-asm.c)
+    list(APPEND defs TCC_TARGET_RISCV64)
+  elseif(TARGET_NAME STREQUAL "c67")
+    list(APPEND srcs c67-gen.c c67-link.c tcccoff.c)
+    list(APPEND defs TCC_TARGET_C67)
+  else()
+    message(FATAL_ERROR "Unknown TCC target: '${TARGET_NAME}'")
+  endif()
+
+  set(${OUT_SRCS} "${srcs}" PARENT_SCOPE)
+  set(${OUT_DEFS} "${defs}" PARENT_SCOPE)
+endfunction()
+
+# --------------------------------------------------------------------------
+# Native libtcc and tcc executable
+# --------------------------------------------------------------------------
+tcc_get_target_info("${TCC_NATIVE_TARGET}" NATIVE_LIB_SRCS NATIVE_TARGET_DEFS)
+list(TRANSFORM NATIVE_LIB_SRCS PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+
+if(BUILD_SHARED_LIBTCC)
+  set(_libtcc_type SHARED)
+else()
+  set(_libtcc_type STATIC)
+endif()
+
+add_library(libtcc ${_libtcc_type} ${NATIVE_LIB_SRCS})
+set_target_properties(libtcc PROPERTIES OUTPUT_NAME "tcc")
+target_include_directories(libtcc PRIVATE
+  "${CMAKE_CURRENT_BINARY_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+target_compile_definitions(libtcc PRIVATE
+  ${NATIVE_TARGET_DEFS}
+  ONE_SOURCE=$<IF:$<BOOL:${TCC_ONE_SOURCE}>,1,0>
+  $<$<AND:$<BOOL:${BUILD_SHARED_LIBTCC}>,$<BOOL:${TCC_IS_WIN32}>>:LIBTCC_AS_DLL>
+)
+target_link_libraries(libtcc PRIVATE ${TCC_EXTRA_LIBS})
+
+if(TCC_EXTRA_DEPS)
+  add_dependencies(libtcc ${TCC_EXTRA_DEPS})
+endif()
+
+if(BUILD_SHARED_LIBTCC)
+  set_target_properties(libtcc PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    VERSION "${PROJECT_VERSION}"
+    SOVERSION "${PROJECT_VERSION_MAJOR}"
+  )
+  if(APPLE)
+    set_target_properties(libtcc PROPERTIES
+      MACHO_COMPATIBILITY_VERSION "${PROJECT_VERSION}"
+      INSTALL_NAME_DIR "@rpath"
+    )
+  endif()
+  if(NOT TCC_ENABLE_RPATH)
+    set_target_properties(libtcc PROPERTIES SKIP_RPATH TRUE)
+  endif()
+elseif(TCC_ARCH STREQUAL "x86_64" AND CMAKE_C_COMPILER_ID MATCHES "Clang|AppleClang")
+  set_target_properties(libtcc PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
+add_executable(tcc "${CMAKE_CURRENT_SOURCE_DIR}/tcc.c")
+target_include_directories(tcc PRIVATE
+  "${CMAKE_CURRENT_BINARY_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include"
+)
+target_compile_definitions(tcc PRIVATE
+  ${NATIVE_TARGET_DEFS}
+  ONE_SOURCE=0
+  $<$<BOOL:${TCC_GITHASH_DEFINE}>:${TCC_GITHASH_DEFINE}>
+)
+target_link_libraries(tcc PRIVATE libtcc ${TCC_EXTRA_LIBS})
+
+if(TCC_EXTRA_DEPS)
+  add_dependencies(tcc ${TCC_EXTRA_DEPS})
+endif()
+
+# --------------------------------------------------------------------------
+# Optional cross-compilers (<target>-tcc)
+# --------------------------------------------------------------------------
+set(ALL_DEFAULT_CROSS_TARGETS
+  i386 x86_64 i386-win32 x86_64-win32 x86_64-osx
+  arm arm64 arm64-win32 arm-wince c67 riscv64 arm64-osx
+)
+
+if(TCC_BUILD_CROSS)
+  if(TCC_CROSS_TARGETS STREQUAL "")
+    set(_active_cross_targets ${ALL_DEFAULT_CROSS_TARGETS})
+  else()
+    set(_active_cross_targets ${TCC_CROSS_TARGETS})
+  endif()
+
+  foreach(XTGT IN LISTS _active_cross_targets)
+    if(NOT XTGT STREQUAL TCC_NATIVE_TARGET)
+      tcc_get_target_info("${XTGT}" _x_srcs _x_defs)
+      list(TRANSFORM _x_srcs PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
+
+      set(_x_triplet "")
+      if(XTGT STREQUAL "i386")
+        set(_x_triplet "i686-linux-gnu")
+      elseif(XTGT STREQUAL "x86_64")
+        set(_x_triplet "x86_64-linux-gnu")
+      elseif(XTGT STREQUAL "arm")
+        set(_x_triplet "arm-linux-gnueabihf")
+      elseif(XTGT STREQUAL "arm64")
+        set(_x_triplet "aarch64-linux-gnu")
+      elseif(XTGT STREQUAL "riscv64")
+        set(_x_triplet "riscv64-linux-gnu")
+      endif()
+
+      set(_x_extra_defs "")
+      if(XTGT MATCHES "win")
+        list(APPEND _x_extra_defs "CONFIG_TCCDIR=\"${CMAKE_INSTALL_FULL_LIBDIR}/tcc/win32\"")
+      endif()
+      if(_x_triplet)
+        list(APPEND _x_extra_defs
+          "CONFIG_SYSROOT=\"/usr/${_x_triplet}\""
+          "CONFIG_TCC_CRTPREFIX=\"{R}/lib\""
+          "CONFIG_TCC_LIBPATHS=\"{R}/lib:{B}\""
+          "CONFIG_TCC_SYSINCLUDEPATHS=\"{B}/include:{R}/include\""
+        )
+      endif()
+      list(APPEND _x_extra_defs "CONFIG_TCC_CROSSPREFIX=\"${XTGT}-\"")
+
+      set(_x_exe "${XTGT}-tcc")
+      add_executable("${_x_exe}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tcc.c"
+        ${_x_srcs}
+      )
+      target_include_directories("${_x_exe}" PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+      )
+      target_compile_definitions("${_x_exe}" PRIVATE
+        ${_x_defs}
+        ${_x_extra_defs}
+        ONE_SOURCE=1
+        $<$<BOOL:${TCC_GITHASH_DEFINE}>:${TCC_GITHASH_DEFINE}>
+      )
+      target_link_libraries("${_x_exe}" PRIVATE ${TCC_EXTRA_LIBS})
+      if(TCC_EXTRA_DEPS)
+        add_dependencies("${_x_exe}" ${TCC_EXTRA_DEPS})
+      endif()
+      install(TARGETS "${_x_exe}" RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    endif()
+  endforeach()
+endif()
+
+# --------------------------------------------------------------------------
+# Delegate libtcc1.a, docs, and tests to existing Make / tools
+# --------------------------------------------------------------------------
+find_program(MAKE_EXECUTABLE NAMES make gmake)
+if(MAKE_EXECUTABLE)
+  add_custom_target(libtcc1 ALL
+    COMMAND "${MAKE_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}/lib"
+      "CC=$<TARGET_FILE:tcc>"
+      "TOP=${CMAKE_CURRENT_BINARY_DIR}"
+      "TOPSRC=${CMAKE_CURRENT_SOURCE_DIR}"
+      libtcc1.a
+    DEPENDS tcc
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+    COMMENT "Building libtcc1.a runtime archive"
+  )
+
+  add_custom_target(tcc_check
+    COMMAND "${MAKE_EXECUTABLE}" -C "${CMAKE_CURRENT_SOURCE_DIR}/tests"
+      "TCC_LOCAL=$<TARGET_FILE:tcc>"
+    DEPENDS tcc libtcc1
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
+  )
+endif()
+
+if(TCC_BUILD_DOCS)
+  find_program(MAKEINFO_EXECUTABLE makeinfo)
+  find_program(PERL_EXECUTABLE perl)
+  find_program(POD2MAN_EXECUTABLE pod2man)
+
+  if(PERL_EXECUTABLE AND POD2MAN_EXECUTABLE)
+    set(TCC_POD_FILE "${CMAKE_CURRENT_BINARY_DIR}/tcc-doc.pod")
+    set(TCC_MAN_FILE "${CMAKE_CURRENT_BINARY_DIR}/tcc.1")
+    add_custom_command(
+      OUTPUT "${TCC_POD_FILE}"
+      COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/texi2pod.pl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tcc-doc.texi" "${TCC_POD_FILE}"
+      DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/texi2pod.pl" "${CMAKE_CURRENT_SOURCE_DIR}/tcc-doc.texi"
+      VERBATIM
+    )
+    add_custom_command(
+      OUTPUT "${TCC_MAN_FILE}"
+      COMMAND "${POD2MAN_EXECUTABLE}" --section=1 --center="Tiny C Compiler"
+        "--release=${PROJECT_VERSION}" "${TCC_POD_FILE}" "${TCC_MAN_FILE}"
+      DEPENDS "${TCC_POD_FILE}"
+      VERBATIM
+    )
+    add_custom_custom_target(tcc_man ALL DEPENDS "${TCC_MAN_FILE}")
+    install(FILES "${TCC_MAN_FILE}" DESTINATION "${CMAKE_INSTALL_MANDIR}/man1")
+  endif()
+
+  if(MAKEINFO_EXECUTABLE)
+    set(TCC_HTML_FILE "${CMAKE_CURRENT_BINARY_DIR}/tcc-doc.html")
+    add_custom_command(
+      OUTPUT "${TCC_HTML_FILE}"
+      COMMAND "${MAKEINFO_EXECUTABLE}" --no-split --html --number-sections
+        -o "${TCC_HTML_FILE}" "${CMAKE_CURRENT_SOURCE_DIR}/tcc-doc.texi"
+      DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tcc-doc.texi"
+      VERBATIM
+    )
+    add_custom_target(tcc_html ALL DEPENDS "${TCC_HTML_FILE}")
+    install(FILES "${TCC_HTML_FILE}" DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+  endif()
+endif()
+
+# --------------------------------------------------------------------------
+# Install rules
+# --------------------------------------------------------------------------
+install(TARGETS tcc libtcc
+  RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+  LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+)
+
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/libtcc.h"
+  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+)
+
+install(
+  DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include/"
+  DESTINATION "${CMAKE_INSTALL_LIBDIR}/tcc/include"
+  FILES_MATCHING PATTERN "*.h"
+)
+
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/tcclib.h"
+  DESTINATION "${CMAKE_INSTALL_LIBDIR}/tcc/include"
+)
+
+if(EXISTS "${CMAKE_CURRENT_BINARY_DIR}/lib/libtcc1.a")
+  install(FILES "${CMAKE_CURRENT_BINARY_DIR}/lib/libtcc1.a"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/tcc"
+  )
+endif()
+
+if(TCC_STRIP_BINARIES)
+  install(CODE "message(STATUS \"Use cmake --install <build_dir> --strip to strip binaries.\")")
+endif()

@@ -19,7 +19,9 @@ typedef union { long long __ll; long double __ld; } max_align_t;
 #undef offsetof
 #define offsetof(type, field) __builtin_offsetof(type, field)
 
+#ifndef alloca
 void *alloca(size_t size);
+#endif
 
 #endif
 

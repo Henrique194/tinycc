@@ -239,9 +239,6 @@ static int R_RET(int t)
 #ifdef TCC_TARGET_X86_64
     if ((t & VT_BTYPE) == VT_LDOUBLE)
         return TREG_ST0;
-#elif defined TCC_TARGET_RISCV64
-    if ((t & VT_BTYPE) == VT_LDOUBLE)
-        return REG_IRET;
 #endif
     return REG_FRET;
 }
@@ -258,9 +255,6 @@ static int R2_RET(int t)
         return REG_IRE2;
     if (t == VT_QFLOAT)
         return REG_FRE2;
-#elif defined TCC_TARGET_RISCV64
-    if (t == VT_LDOUBLE)
-        return REG_IRE2;
 #endif
     return VT_CONST;
 }
@@ -290,9 +284,6 @@ static int RC_TYPE(int t)
         return RC_ST0;
     if ((t & VT_BTYPE) == VT_QFLOAT)
         return RC_FRET;
-#elif defined TCC_TARGET_RISCV64
-    if ((t & VT_BTYPE) == VT_LDOUBLE)
-        return RC_INT;
 #endif
     return RC_FLOAT;
 }
@@ -1880,11 +1871,6 @@ ST_FUNC int gv(int rc)
         if (bt == VT_VOID || bt == VT_STRUCT) /* should not happen */
             return vtop->r;
 
-#ifdef TCC_TARGET_RISCV64
-        /* XXX mega hack */
-        if (bt == VT_LDOUBLE && rc == RC_FLOAT)
-          rc = RC_INT;
-#endif
         rc2 = RC2_TYPE(bt, rc);
 
         /* need to reload if:
@@ -3167,9 +3153,6 @@ op_err:
         gv(RC_TYPE(vtop->type.t));
 }
 
-#if defined TCC_TARGET_RISCV64
-#define gen_cvt_itof1 gen_cvt_itof
-#else
 /* generic itof for unsigned long long case */
 static void gen_cvt_itof1(int t)
 {
@@ -3192,11 +3175,7 @@ static void gen_cvt_itof1(int t)
         gen_cvt_itof(t);
     }
 }
-#endif
 
-#if defined TCC_TARGET_RISCV64
-#define gen_cvt_ftoi1 gen_cvt_ftoi
-#else
 /* generic ftoi for unsigned long long case */
 static void gen_cvt_ftoi1(int t)
 {
@@ -3220,7 +3199,6 @@ static void gen_cvt_ftoi1(int t)
         gen_cvt_ftoi(t);
     }
 }
-#endif
 
 /* special delayed cast for char/short */
 static void force_charshort_cast(void)
@@ -3435,25 +3413,14 @@ error:
         if (ds == 8) {
             /* need to convert from 32bit to 64bit */
             if (sbt & VT_UNSIGNED) {
-#if defined(TCC_TARGET_RISCV64)
-                /* RISC-V keeps 32bit vals in registers sign-extended.
-                   So here we need a zero-extension.  */
-                trunc = 32;
-#else
                 goto done;
-#endif
             } else {
                 gen_cvt_sxtw();
                 goto done;
             }
             ss = ds, ds = 4, dbt = sbt;
         } else if (ss == 8) {
-            /* RISC-V keeps 32bit vals in registers sign-extended.
-               So here we need a sign-extension for signed types and
-               zero-extension. for unsigned types. */
-#if !defined(TCC_TARGET_RISCV64)
             trunc = 32; /* zero upper 32 bits for non RISC-V targets */
-#endif
         } else {
             ss = 4;
         }
@@ -3461,7 +3428,7 @@ error:
 
         if (ds >= ss)
             goto done;
-#if defined TCC_TARGET_I386 || defined TCC_TARGET_X86_64 || defined TCC_TARGET_RISCV64
+#if defined TCC_TARGET_I386 || defined TCC_TARGET_X86_64
     if (ss == 4) {
         gen_cvt_csti(dbt);
         goto done;
@@ -5910,39 +5877,18 @@ ST_FUNC void unary(void)
             mk_pointer(&type);
             vset(&type, VT_LOCAL, 0);       /* local frame */
             while (level--) {
-#ifdef TCC_TARGET_RISCV64
-                vpushi(2*PTR_SIZE);
-                gen_op('-');
-#endif
                 mk_pointer(&vtop->type);
                 indir();                    /* -> parent frame */
             }
             if (tok1 == TOK_builtin_return_address) {
                 // assume return address is just above frame pointer on stack
-#if defined TCC_TARGET_RISCV64
-                vpushi(PTR_SIZE);
-                gen_op('-');
-#else
                 vpushi(PTR_SIZE);
                 gen_op('+');
-#endif
                 mk_pointer(&vtop->type);
                 indir();
             }
         }
         break;
-#ifdef TCC_TARGET_RISCV64
-    case TOK_builtin_va_start:
-        parse_builtin_params(0, "ee");
-        r = vtop->r & VT_VALMASK;
-        if (r == VT_LLOCAL)
-            r = VT_LOCAL;
-        if (r != VT_LOCAL)
-            tcc_error("__builtin_va_start expects a local variable");
-        gen_va_start();
-	vstore();
-        break;
-#endif
 #ifdef TCC_TARGET_X86_64
 #ifdef TCC_TARGET_PE
     case TOK_builtin_va_start:
@@ -5965,18 +5911,6 @@ ST_FUNC void unary(void)
 	vpop();
 	break;
 #endif
-#endif
-
-#ifdef TCC_TARGET_RISCV64
-    case TOK___riscv64_clear_cache: {
-	parse_builtin_params(0, "ee");
-	vpop();
-	vpop();
-        gen_clear_cache();
-        vpushi(0);
-        vtop->type.t = VT_VOID;
-        break;
-    }
 #endif
 
     /* atomic operations */
@@ -6311,9 +6245,6 @@ special_math_val:
 
             if (ret_nregs < 0) {
                 vsetc(&ret.type, ret.r, &ret.c);
-#ifdef TCC_TARGET_RISCV64
-                arch_transfer_ret_regs(1);
-#endif
             } else {
                 /* return value */
                 n = ret_nregs;
@@ -6810,9 +6741,6 @@ static void gfunc_return(CType *func_type)
         ret_nregs = gfunc_sret(func_type, func_var, &ret_type,
                                &ret_align, &regsize);
         if (ret_nregs < 0) {
-#ifdef TCC_TARGET_RISCV64
-            arch_transfer_ret_regs(0);
-#endif
         } else if (0 == ret_nregs) {
             /* if returning structure, must copy it to implicit
                first pointer arg location */
@@ -7840,12 +7768,6 @@ static void write_ldouble(unsigned char *d, void *s)
     #elif (__i386__ || __x86_64__) && (defined TCC_TARGET_I386 || defined TCC_TARGET_X86_64)
         /* extended -> extended */
         memcpy(d, s, 10);
-    #elif (__i386__ || __x86_64__) && (defined TCC_TARGET_RISCV64)
-        /* extended -> quad */
-        uint64_t m = *(uint64_t*)s;
-        int e = *(uint16_t*)((char*)s + 8);
-        write64le(d+6, m << 1);
-        write16le(d+14, e);
     #elif (__aarch64__ || __riscv) && (defined TCC_TARGET_I386 || defined TCC_TARGET_X86_64)
         /* quad -> extended */
         uint64_t m = read64le((char*)s + 6);

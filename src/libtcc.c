@@ -41,10 +41,6 @@
 #include "x86_64-gen.c"
 #include "x86_64-link.c"
 #include "i386-asm.c"
-#elif defined(TCC_TARGET_RISCV64)
-#include "riscv64-gen.c"
-#include "riscv64-link.c"
-#include "riscv64-asm.c"
 #else
 #error unknown target
 #endif
@@ -1765,8 +1761,6 @@ static const char dumpmachine_str[] =
     "x86_64-pc"
 #elif defined TCC_TARGET_C67
     "c67"
-#elif defined TCC_TARGET_RISCV64
-    "riscv64"
 #endif
     "-"
 #ifdef TCC_TARGET_PE

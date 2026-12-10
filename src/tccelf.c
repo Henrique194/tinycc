@@ -1184,10 +1184,6 @@ static void relocate_section(TCCState *s1, Section *s, Section *sr)
         }
     }
 #endif
-
-#ifdef TCC_TARGET_RISCV64
-    dynarray_reset(&s1->pcrel_hi_entries, &s1->nb_pcrel_hi_entries);
-#endif
 }
 
 /* relocate all sections */
@@ -1226,7 +1222,7 @@ ST_FUNC void relocate_sections(TCCState *s1)
 static int prepare_dynamic_rel(TCCState *s1, Section *sr)
 {
     int count = 0;
-#if defined(TCC_TARGET_I386) || defined(TCC_TARGET_X86_64) || defined(TCC_TARGET_RISCV64)
+#if defined(TCC_TARGET_I386) || defined(TCC_TARGET_X86_64)
     ElfW_Rel *rel;
     for_each_elem(sr, 0, rel, ElfW_Rel) {
         int sym_index = ELFW(R_SYM)(rel->r_info);
@@ -1244,9 +1240,6 @@ static int prepare_dynamic_rel(TCCState *s1, Section *sr)
         case R_X86_64_32:
         case R_X86_64_32S:
         case R_X86_64_64:
-#elif defined(TCC_TARGET_RISCV64)
-        case R_RISCV_32:
-        case R_RISCV_64:
 #endif
             count++;
             break;
@@ -1910,10 +1903,6 @@ static void tcc_add_linker_symbols(TCCState *s1)
     set_global_sym(s1, "__executable_start", NULL, ELF_START_ADDR);
 #endif
 
-#ifdef TCC_TARGET_RISCV64
-    /* XXX should be .sdata+0x800, not .data+0x800 */
-    set_global_sym(s1, "__global_pointer$", data_section, 0x800);
-#endif
     /* horrible new standard ldscript defines */
     add_init_array_defines(s1, ".preinit_array");
     add_init_array_defines(s1, ".init_array");
@@ -2689,9 +2678,6 @@ static int tcc_output_elf(TCCState *s1, FILE *f, int phnum, ElfW(Phdr) *phdr)
     ehdr.e_ident[EI_OSABI] = ELFOSABI_OPENBSD;
 #elif TARGETOS_NetBSD
     ehdr.e_ident[EI_OSABI] = ELFOSABI_NETBSD;
-#elif defined TCC_TARGET_RISCV64
-    /* XXX should be configurable */
-    ehdr.e_flags = EF_RISCV_FLOAT_ABI_DOUBLE;
 #endif
 
     if (file_type == TCC_OUTPUT_OBJ) {
@@ -2859,28 +2845,6 @@ static void reorder_sections(TCCState *s1, int *sec_order)
     tcc_free(backmap);
 }
 
-#ifdef TCC_TARGET_RISCV64
-static void create_riscv_attribute_section(TCCState *s1)
-{
-    static const unsigned char riscv_attr[] = {
-        0x41,                           /* 'A' */
-        0x49, 0x00, 0x00, 0x00,         /* total_len = 73 */
-        'r', 'i', 's', 'c', 'v', 0x00,  /* "riscv\0" */
-        0x3a, 0x00, 0x00, 0x00,         /* file_len = 58 */
-        0x05,                           /* Tag_RISCV_arch */
-        0x35, 0x00, 0x00, 0x00,         /* isa_len = 53 */
-        'r','v','6','4','i','2','p','1','_','m','2','p','0','_',
-        'a','2','p','1','_','f','2','p','2','_','d','2','p','2','_',
-        'c','2','p','0','_','z','i','c','s','r','2','p','0','_',
-        'z','i','f','e','n','c','e','i','2','p','0', 0x00,
-    };
-    Section *attr = new_section(s1, ".riscv.attributes", SHT_RISCV_ATTRIBUTES, 0);
-    unsigned char *ptr = section_ptr_add(attr, sizeof(riscv_attr));
-    attr->sh_addralign = 1;
-    memcpy(ptr, riscv_attr, sizeof(riscv_attr));
-}
-#endif
-
 #if TARGETOS_OpenBSD || TARGETOS_NetBSD || TARGETOS_FreeBSD
 
 static void fill_bsd_note(Section *s, int type,
@@ -2955,10 +2919,6 @@ static int elf_output_file(TCCState *s1, const char *filename)
     ret = -1;
     interp = dynstr = dynamic = NULL;
     sec_order = NULL;
-
-#ifdef TCC_TARGET_RISCV64
-    create_riscv_attribute_section(s1);
-#endif
 
 #if TARGETOS_OpenBSD
     dyninf.note = create_bsd_note_section (s1, ".note.openbsd.ident", "OpenBSD");
@@ -3373,12 +3333,6 @@ invalid:
         if (!strcmp(sh_name, ".note.GNU-stack"))
             s1->seen_execstack |=
                 SHF_ALLOC | (s->sh_flags & (SHF_WRITE|SHF_EXECINSTR));
-#if defined TCC_TARGET_RISCV64
-        /* align code sections to instruction lenght */
-        /* This is needed if we compile a c file after this */
-        if (s->sh_flags & SHF_EXECINSTR)
-            section_add(s, 0, 4);
-#endif
     next: ;
     }
 
@@ -3478,10 +3432,6 @@ invalid:
                 sym_index = old_to_new_syms[sym_index];
                 /* ignore link_once in rel section. */
                 if (!sym_index && !sm_table[sh->sh_info].link_once
-#if defined TCC_TARGET_RISCV64
-                    && type != R_RISCV_ALIGN
-                    && type != R_RISCV_RELAX
-#endif
                    ) {
                 invalid_reloc:
                     tcc_error_noabort("Invalid relocation entry [%2d] '%s' @ %.8x",

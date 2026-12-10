@@ -177,8 +177,6 @@ static const char version[] =
         "x86_64"
 #elif defined TCC_TARGET_C67
         "C67"
-#elif defined TCC_TARGET_RISCV64
-        "riscv64"
 #endif
 #ifdef TCC_TARGET_PE
         " Windows"

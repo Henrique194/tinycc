@@ -491,16 +491,6 @@ static int protect_pages(void *ptr, unsigned long length, int mode)
         return -1;
 #endif
 /* XXX: BSD sometimes dump core with bad system call */
-#if defined TCC_TARGET_RISCV64
-    if (mode == 0 || mode == 3) {
-#ifdef _WIN32
-        FlushInstructionCache(GetCurrentProcess(), ptr, length);
-#else
-        void __clear_cache(void *beginning, void *end);
-        __clear_cache(ptr, (char *)ptr + length);
-#endif
-    }
-#endif
     return 0;
 }
 

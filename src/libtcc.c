@@ -29,17 +29,9 @@
 #include "tccasm.c"
 #include "tccelf.c"
 #include "tccrun.c"
-#ifdef TCC_TARGET_I386
-#include "i386-gen.c"
-#include "i386-link.c"
-#include "i386-asm.c"
-#elif defined(TCC_TARGET_X86_64)
 #include "x86_64-gen.c"
 #include "x86_64-link.c"
-#include "i386-asm.c"
-#else
-#error unknown target
-#endif
+#include "x86_64-asm.c"
 #ifdef TCC_TARGET_PE
 #include "tccpe.c"
 #endif
@@ -873,9 +865,6 @@ LIBTCCAPI TCCState *tcc_new(void)
 #ifdef CHAR_IS_UNSIGNED
     s->char_is_unsigned = 1;
 #endif
-#ifdef TCC_TARGET_I386
-    s->seg_size = 32;
-#endif
     /* enable this if you want symbols with leading underscore on windows: */
 #if defined TCC_TARGET_MACHO /* || defined TCC_TARGET_PE */
     s->leading_underscore = 1;
@@ -1699,9 +1688,7 @@ static const FlagDef options_f[] = {
 
 static const FlagDef options_m[] = {
     { offsetof(TCCState, ms_bitfields), 0, "ms-bitfields" },
-#ifdef TCC_TARGET_X86_64
     { offsetof(TCCState, nosse), FD_INVERT, "sse" },
-#endif
     { 0, 0, NULL }
 };
 
@@ -1741,11 +1728,7 @@ static int set_flag(TCCState *s, const FlagDef *flags, const char *name)
 
 static const char dumpmachine_str[] =
 /* this is a best guess, please refine as necessary */
-#ifdef TCC_TARGET_I386
-    "i386-pc"
-#elif defined TCC_TARGET_X86_64
     "x86_64-pc"
-#endif
     "-"
 #ifdef TCC_TARGET_PE
     "mingw32"

@@ -483,17 +483,8 @@ the_end:
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  */
 
-/* re-execute the i386/x86_64 cross-compilers with tcc -m32/-m64: */
+/* re-execute the x86_64 cross-compilers with tcc -m32/-m64: */
 
-#if !defined TCC_TARGET_I386 && !defined TCC_TARGET_X86_64
-
-ST_FUNC int tcc_tool_cross(char **argv, int option)
-{
-    fprintf(stderr, "tcc -m%d not implemented\n", option);
-    return 1;
-}
-
-#else
 #ifdef _WIN32
 #include <process.h>
 
@@ -569,7 +560,6 @@ ST_FUNC int tcc_tool_cross(char **argv, int target)
     return 1;
 }
 
-#endif /* TCC_TARGET_I386 && TCC_TARGET_X86_64 */
 /* -------------------------------------------------------------- */
 /* enable commandline wildcard expansion (tcc -o x.exe *.c) */
 

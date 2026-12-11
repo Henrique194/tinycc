@@ -236,10 +236,8 @@ static int R_RET(int t)
 {
     if (!is_float(t))
         return REG_IRET;
-#ifdef TCC_TARGET_X86_64
     if ((t & VT_BTYPE) == VT_LDOUBLE)
         return TREG_ST0;
-#endif
     return REG_FRET;
 }
 
@@ -250,7 +248,7 @@ static int R2_RET(int t)
 #if PTR_SIZE == 4
     if (t == VT_LLONG)
         return REG_IRE2;
-#elif defined TCC_TARGET_X86_64
+#else
     if (t == VT_QLONG)
         return REG_IRE2;
     if (t == VT_QFLOAT)
@@ -279,12 +277,10 @@ static int RC_TYPE(int t)
 {
     if (!is_float(t))
         return RC_INT;
-#ifdef TCC_TARGET_X86_64
     if ((t & VT_BTYPE) == VT_LDOUBLE)
         return RC_ST0;
     if ((t & VT_BTYPE) == VT_QFLOAT)
         return RC_FRET;
-#endif
     return RC_FLOAT;
 }
 
@@ -900,12 +896,10 @@ ST_FUNC void vpop(void)
 {
     int v;
     v = vtop->r & VT_VALMASK;
-#if defined(TCC_TARGET_I386) || defined(TCC_TARGET_X86_64)
     /* for x86, we need to pop the FP stack */
     if (v == TREG_ST0) {
         o(0xd8dd); /* fstp %st(0) */
     } else
-#endif
     if (v == VT_CMP) {
         /* need to put correct jump if && or || without test */
         gsym(vtop->jtrue);
@@ -1419,12 +1413,10 @@ ST_FUNC void save_reg_upstack(int r, int n)
                 sv.c.i = l;
 		sv.sym = NULL;
                 store(p->r & VT_VALMASK, &sv);
-#if defined(TCC_TARGET_I386) || defined(TCC_TARGET_X86_64)
                 /* x86 specific: need to pop fp register ST0 if saved */
                 if (r == TREG_ST0) {
                     o(0xd8dd); /* fstp %st(0) */
                 }
-#endif
                 /* special long long case */
                 if (p->r2 < VT_CONST && USING_TWO_WORDS(bt)) {
                     sv.c.i += PTR_SIZE;
@@ -2272,10 +2264,6 @@ static void gen_opl(int op)
         else if (op1 == TOK_GE)
             op1 = TOK_UGE;
         gen_op(op1);
-#if 0//def TCC_TARGET_I386
-        if (op == TOK_NE) { gsym(b); break; }
-        if (op == TOK_EQ) { gsym(a); break; }
-#endif
         gvtst_set(1, a);
         gvtst_set(0, b);
         break;
@@ -2454,40 +2442,7 @@ static void gen_opic(int op)
     }
 }
 
-#if defined TCC_TARGET_X86_64 || defined TCC_TARGET_I386
-# define gen_negf gen_opf
-#else
-/* XXX: implement in gen_opf() for other backends too */
-void gen_negf(int op)
-{
-    /* In IEEE negate(x) isn't subtract(0,x).  Without NaNs it's
-       subtract(-0, x), but with them it's really a sign flip
-       operation.  We implement this with bit manipulation and have
-       to do some type reinterpretation for this, which TCC can do
-       only via memory.  */
-    int align, size, bt;
-    size = type_size(&vtop->type, &align);
-    bt = vtop->type.t & VT_BTYPE;
-#if defined TCC_TARGET_X86_64 || defined TCC_TARGET_I386
-    /* sizeof long double is 12 or 16 here, but it's really the 80bit
-       extended float format.  */
-    if (bt == VT_LDOUBLE)
-        size = 10;
-#endif
-    if (nocode_wanted) /* save_reg() wont work */
-        goto gv2;
-    save_reg(gv(RC_TYPE(bt)));
-    vdup();
-    incr_bf_adr(size - 1);
-    vdup();
-    vpushi(0x80); /* flip sign */
-    gen_op('^');
-    vstore();
-    vpop();
-gv2:
-    gv(RC_TYPE(bt)); /* -n is not a lvalue */
-}
-#endif
+#define gen_negf gen_opf
 
 /* generate a floating point operation with constant propagation */
 static void gen_opif(int op)
@@ -3423,12 +3378,10 @@ error:
 
         if (ds >= ss)
             goto done;
-#if defined TCC_TARGET_I386 || defined TCC_TARGET_X86_64
     if (ss == 4) {
         gen_cvt_csti(dbt);
         goto done;
     }
-#endif
         bits = (ss - ds) * 8;
         /* for unsigned, gen_op will convert SAR to SHR */
         vtop->type.t = (ss == 8 ? VT_LLONG : VT_INT) | (dbt & VT_UNSIGNED);
@@ -3475,11 +3428,7 @@ ST_FUNC int type_size(CType *type, int *a)
         *a = LDOUBLE_ALIGN;
         return LDOUBLE_SIZE;
     } else if (bt == VT_DOUBLE || bt == VT_LLONG) {
-#if (defined TCC_TARGET_I386 && !defined TCC_TARGET_PE)
-        *a = 4;
-#else
         *a = 8;
-#endif
         return 8;
     } else if (bt == VT_INT || bt == VT_FLOAT) {
         *a = 4;
@@ -4046,30 +3995,6 @@ redo:
         case TOK_STDCALL3:
             ad->f.func_call = FUNC_STDCALL;
             break;
-#ifdef TCC_TARGET_I386
-        case TOK_REGPARM1:
-        case TOK_REGPARM2:
-            skip('(');
-            n = expr_const();
-            if (n > 3) 
-                n = 3;
-            else if (n < 0)
-                n = 0;
-            if (n > 0)
-                ad->f.func_call = FUNC_FASTCALL1 + n - 1;
-            skip(')');
-            break;
-        case TOK_FASTCALL1:
-        case TOK_FASTCALL2:
-        case TOK_FASTCALL3:
-            ad->f.func_call = FUNC_FASTCALLW;
-            break;
-        case TOK_THISCALL1:
-        case TOK_THISCALL2:
-        case TOK_THISCALL3:
-            ad->f.func_call = FUNC_THISCALL;
-            break;
-#endif
         case TOK_MODE:
             skip('(');
             switch(tok) {
@@ -5884,7 +5809,6 @@ ST_FUNC void unary(void)
             }
         }
         break;
-#ifdef TCC_TARGET_X86_64
 #ifdef TCC_TARGET_PE
     case TOK_builtin_va_start:
 	parse_builtin_params(0, "ee");
@@ -5905,7 +5829,6 @@ ST_FUNC void unary(void)
 	vswap();
 	vpop();
 	break;
-#endif
 #endif
 
     /* atomic operations */
@@ -7745,25 +7668,19 @@ static void write_ldouble(unsigned char *d, void *s)
         e = (e & 0x8000) | (f + 0x3C00);
         m |= 1ULL<<63;
     set:
-    #if (defined TCC_TARGET_I386 || defined TCC_TARGET_X86_64)
         /* double -> extended */
         write64le(d, m);
         write16le(d+8, e);
-    #elif LDOUBLE_SIZE == 16
-        /* double -> quad */
-        write64le(d+6, m << 1);
-        write16le(d+14, e);
-    #endif
         ;
     } else {
     #if LDOUBLE_SIZE == 8
         /* long double -> double */
         double b = *(long double*)s;
         memcpy(d, &b, 8);
-    #elif (__i386__ || __x86_64__) && (defined TCC_TARGET_I386 || defined TCC_TARGET_X86_64)
+    #elif (__x86_64__)
         /* extended -> extended */
         memcpy(d, s, 10);
-    #elif (__aarch64__ || __riscv) && (defined TCC_TARGET_I386 || defined TCC_TARGET_X86_64)
+    #elif (__aarch64__ || __riscv)
         /* quad -> extended */
         uint64_t m = read64le((char*)s + 6);
         int e = read16le((char*)s + 14);
@@ -8422,7 +8339,7 @@ static void decl_initializer_alloc(CType *type, AttributeDef *ad, int r,
 
         vpush_type_size(type, &a);
         gen_vla_alloc(type, a);
-#if defined TCC_TARGET_PE && defined TCC_TARGET_X86_64
+#if defined TCC_TARGET_PE
         /* on _WIN64, because of the function args scratch area, the
            result of alloca differs from RSP and is returned in RAX.  */
         gen_vla_result(addr), addr = (loc -= PTR_SIZE);

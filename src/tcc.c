@@ -79,9 +79,7 @@ static const char help[] =
     "  -M[M]D       generate make dependency file [ignore system files]\n"
     "  -M[M]        as above but no other output\n"
     "  -MF file     specify dependency file name\n"
-#if defined(TCC_TARGET_I386) || defined(TCC_TARGET_X86_64)
-    "  -m32/64      defer to i386/x86_64 cross compiler\n"
-#endif
+    "  -m32/64      defer to x86_64 cross compiler\n"
     "Tools:\n"
     "  create library  : tcc -ar [crstvx] lib [files]\n"
 #ifdef TCC_TARGET_PE
@@ -129,9 +127,7 @@ static const char help2[] =
     "  test-coverage                 create code coverage code\n"
     "-m... target specific options:\n"
     "  ms-bitfields                  use MSVC bitfield layout\n"
-#ifdef TCC_TARGET_X86_64
     "  no-sse                        disable floats on x86_64\n"
-#endif
     "-Wl,... linker options:\n"
     "  -nostdlib                     do not search standard library paths\n"
     "  -[no-]whole-archive           load lib(s) fully/only as needed\n"
@@ -171,11 +167,7 @@ static const char version[] =
     " "TCC_GITHASH
 #endif
     " ("
-#ifdef TCC_TARGET_I386
-        "i386"
-#elif defined TCC_TARGET_X86_64
         "x86_64"
-#endif
 #ifdef TCC_TARGET_PE
         " Windows"
 #elif defined(TCC_TARGET_MACHO)

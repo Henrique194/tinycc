@@ -31,10 +31,6 @@
    to setup our own crt code.  We're not using lazy linking, so even function
    calls are resolved at startup.  */
 
-#if !defined TCC_TARGET_X86_64
-#error Platform not supported
-#endif
-
 /* XXX: this file uses tcc_error() to the effect of exit(1) */
 #undef _tcc_error
 
@@ -572,7 +568,6 @@ static void tcc_macho_add_destructor(TCCState *s1)
     at_exit_sym = put_elf_sym(s1->symtab, 0, 0,
                               ELFW(ST_INFO)(STB_GLOBAL, STT_FUNC), 0,
                               SHN_UNDEF, "___cxa_atexit");
-#ifdef TCC_TARGET_X86_64
     ptr = section_ptr_add(text_section, 4);
     ptr[0] = 0x55;  // pushq   %rbp
     ptr[1] = 0x48;  // movq    %rsp, %rbp
@@ -609,7 +604,6 @@ static void tcc_macho_add_destructor(TCCState *s1)
     ptr = section_ptr_add(text_section, 2);
     ptr[0] = 0x5d;  // pop   %rbp
     ptr[1] = 0xc3;  // ret
-#endif
     s->reloc->data_offset = s->data_offset = 0;
     s->sh_flags &= ~SHF_ALLOC;
     add_array (s1, ".init_array", init_sym);
@@ -675,9 +669,7 @@ static void check_relocs(TCCState *s1, struct macho *mo)
                     } else {
                         goti[mo->n_got++] = mo->e2msym[sym_index];
                         if (sym->st_shndx == SHN_UNDEF
-#ifdef TCC_TARGET_X86_64
                             && type == R_X86_64_GOTPCREL
-#endif
                             ) {
 			    attr->plt_offset = -mo->n_bind_rebase - 2;
 			    bind_rebase_add(mo, 1, s1->got->reloc->sh_info, &save_rel, attr);
@@ -697,7 +689,6 @@ static void check_relocs(TCCState *s1, struct macho *mo)
                         uint8_t *jmp;
 
                         attr->plt_offset = mo->stubs->data_offset;
-#ifdef TCC_TARGET_X86_64
                         if (type != R_X86_64_PLT32)
                              continue;
                         jmp = section_ptr_add(mo->stubs, 6);
@@ -706,7 +697,6 @@ static void check_relocs(TCCState *s1, struct macho *mo)
                         put_elf_reloc(s1->symtab, mo->stubs,
                                       attr->plt_offset + 2,
                                       R_X86_64_GOTPCREL, sym_index);
-#endif
 			bind_rebase_add(mo, 1, s1->got->reloc->sh_info, &save_rel, attr);
                         pi = section_ptr_add(mo->indirsyms, sizeof(*pi));
                         *pi = mo->e2msym[sym_index];
@@ -746,7 +736,6 @@ static void check_relocs(TCCState *s1, struct macho *mo)
     uint32_t *pi, *goti;
     struct sym_attr *attr;
 
-#ifdef TCC_TARGET_X86_64
     jmp = section_ptr_add(mo->stub_helper, 16);
     jmp[0] = 0x4c;  /* leaq _dyld_private(%rip), %r11 */
     jmp[1] = 0x8d;
@@ -760,7 +749,6 @@ static void check_relocs(TCCState *s1, struct macho *mo)
     put_elf_reloca(s1->symtab, mo->stub_helper, 11,
 		   R_X86_64_GOTPCREL, mo->dyld_stub_binder, -4);
     jmp[15] = 0x90; /* nop */
-#endif
     
     goti = NULL;
     mo->nr_plt = mo->n_got = 0;
@@ -798,9 +786,7 @@ static void check_relocs(TCCState *s1, struct macho *mo)
                     } else {
 			goti[mo->n_got++] = mo->e2msym[sym_index];
 			if (sym->st_shndx == SHN_UNDEF
-#ifdef TCC_TARGET_X86_64
 			    && type == R_X86_64_GOTPCREL
-#endif
 			    ) {
 			    mo->bind =
 			        tcc_realloc(mo->bind,
@@ -817,7 +803,6 @@ static void check_relocs(TCCState *s1, struct macho *mo)
                 if (for_code && sym->st_shndx == SHN_UNDEF) {
                     if (attr->plt_offset == -1) {
                         attr->plt_offset = mo->stubs->data_offset;
-#ifdef TCC_TARGET_X86_64
 			if (type != R_X86_64_PLT32)
 			     continue;
 			/* __stubs */
@@ -843,7 +828,6 @@ static void check_relocs(TCCState *s1, struct macho *mo)
 				       R_DATA_PTR, mo->helpsym,
 				       mo->stub_helper->data_offset - 10);
 			section_ptr_add(mo->la_symbol_ptr, PTR_SIZE);
-#endif
                         mo->s_lazy_bind =
                             tcc_realloc(mo->s_lazy_bind, (mo->n_lazy_bind + 1) *
                                         sizeof(struct s_lazy_bind));
@@ -1720,9 +1704,7 @@ static void collect_sections(TCCState *s1, struct macho *mo, const char *filenam
                 sec = get_section(seg, si);
                 sec->flags = skinfo[sk].flags;
 		if (sk == sk_stubs)
-#ifdef TCC_TARGET_X86_64
 	    	    sec->reserved2 = 6;
-#endif
 		if (sk == sk_nl_ptr)
 	    	    sec->reserved1 = mo->nr_plt;
 #ifndef CONFIG_NEW_MACHO
@@ -1854,10 +1836,8 @@ static void macho_write(TCCState *s1, struct macho *mo, FILE *fp)
     uint64_t fileofs = 0;
     Section *s;
     mo->mh.mh.magic = MH_MAGIC_64;
-#ifdef TCC_TARGET_X86_64
     mo->mh.mh.cputype = CPU_TYPE_X86_64;
     mo->mh.mh.cpusubtype = CPU_SUBTYPE_LIB64 | CPU_SUBTYPE_X86_ALL;
-#endif
     if (s1->output_type == TCC_OUTPUT_EXE) {
         mo->mh.mh.filetype = MH_EXECUTE;
         mo->mh.mh.flags = MH_DYLDLINK | MH_PIE;
@@ -2262,10 +2242,8 @@ ST_FUNC int macho_load_dll(TCCState * s1, int fd, const char* filename, int lev)
                                         fh.nfat_arch * sizeof(*fa));
         swap = fh.magic == FAT_CIGAM;
         for (i = 0; i < SWAP(fh.nfat_arch); i++)
-#ifdef TCC_TARGET_X86_64
           if (SWAP(fa[i].cputype) == CPU_TYPE_X86_64
               && SWAP(fa[i].cpusubtype) == CPU_SUBTYPE_X86_ALL)
-#endif
             break;
         if (i == SWAP(fh.nfat_arch)) {
             tcc_free(fa);

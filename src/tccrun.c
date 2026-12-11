@@ -390,13 +390,11 @@ redo:
 
             align = s->sh_addralign;
             if (++n == 1) {
-#if defined TCC_TARGET_I386 || defined TCC_TARGET_X86_64
                 /* To avoid that x86 processors would reload cached instructions
                    each time when data is written in the near, we need to make
                    sure that code and data do not share the same 64 byte unit */
                 if (align < 64)
                     align = 64;
-#endif
                 /* start new page for different permissions */
                 if (k <= CONFIG_RUNMEM_RO)
                     align = PAGESIZE;
@@ -1226,29 +1224,6 @@ static void rt_getcontext(ucontext_t *uc, rt_frame *rc)
     rc->ip = uc->Eip;
     rc->fp = uc->Ebp;
     rc->sp = uc->Esp;
-#elif defined __i386__
-# if defined(__APPLE__)
-    rc->ip = uc->uc_mcontext->__ss.__eip;
-    rc->fp = uc->uc_mcontext->__ss.__ebp;
-# elif defined(__FreeBSD__) || defined(__FreeBSD_kernel__) || defined(__DragonFly__)
-    rc->ip = uc->uc_mcontext.mc_eip;
-    rc->fp = uc->uc_mcontext.mc_ebp;
-# elif defined(__dietlibc__)
-    rc->ip = uc->uc_mcontext.eip;
-    rc->fp = uc->uc_mcontext.ebp;
-# elif defined(__NetBSD__)
-    rc->ip = uc->uc_mcontext.__gregs[_REG_EIP];
-    rc->fp = uc->uc_mcontext.__gregs[_REG_EBP];
-# elif defined(__OpenBSD__)
-    rc->ip = uc->sc_eip;
-    rc->fp = uc->sc_ebp;
-# elif !defined REG_EIP && defined EIP /* fix for glibc 2.1 */
-    rc->ip = uc->uc_mcontext.gregs[EIP];
-    rc->fp = uc->uc_mcontext.gregs[EBP];
-# else
-    rc->ip = uc->uc_mcontext.gregs[REG_EIP];
-    rc->fp = uc->uc_mcontext.gregs[REG_EBP];
-# endif
 #elif defined(__x86_64__)
 # if defined(__APPLE__)
     rc->ip = uc->uc_mcontext->__ss.__rip;
@@ -1428,7 +1403,7 @@ static void set_exception_handler(void)
 
 /* ------------------------------------------------------------- */
 /* return the PC at frame level 'level'. Return negative if not found */
-#if defined(__i386__) || defined(__x86_64__)
+#if defined(__x86_64__)
 static int rt_get_caller_pc(addr_t *paddr, rt_frame *rc, int level)
 {
     if (level == 0) {

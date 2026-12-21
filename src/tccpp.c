@@ -303,7 +303,7 @@ static void *tal_realloc_impl(TinyAlloc **pal, void *p, unsigned size TAL_DEBUG_
     header->size = adj_size - sizeof(tal_header_t);
     al->p += adj_size;
     ret = header + 1;
-#if  TAL_DEBUG
+#if TAL_DEBUG
     {
         int ofs = strlen(sfile) + 1 - sizeof header->file_name;
         strcpy(header->file_name, sfile + (ofs > 0 ? ofs : 0));
@@ -3532,22 +3532,10 @@ static const char * const target_os_defs =
     "_WIN64\0"
 # endif
 #else
-# if defined TCC_TARGET_MACHO
-    "__APPLE__\0"
-# elif TARGETOS_FreeBSD
-    "__FreeBSD__ 12\0"
-# elif TARGETOS_FreeBSD_kernel
-    "__FreeBSD_kernel__\0"
-# elif TARGETOS_NetBSD
-    "__NetBSD__\0"
-# elif TARGETOS_OpenBSD
-    "__OpenBSD__\0"
-# else
     "__linux__\0"
     "__linux\0"
-#  if TARGETOS_ANDROID
+# if TARGETOS_ANDROID
     "__ANDROID__\0"
-#  endif
 # endif
     "__unix__\0"
     "__unix\0"

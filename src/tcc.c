@@ -147,11 +147,7 @@ static const char help2[] =
     "  -rpath=                       set dynamic library search path\n"
     "  -enable-new-dtags             set DT_RUNPATH instead of DT_RPATH\n"
     "  -soname=                      set DT_SONAME elf tag\n"
-#if defined(TCC_TARGET_MACHO)
-    "  -install_name=                set DT_SONAME elf tag (soname macOS alias)\n"
-#else
     "  -Ipath, -dynamic-linker=path  set ELF interpreter to path\n"
-#endif
     "  -Bsymbolic                    set DT_SYMBOLIC elf tag\n"
     "  -oformat=[elf32/64-* binary]  set executable output format\n"
     "  -init= -fini= -Map= -as-needed -O -z= (ignored)\n"
@@ -170,14 +166,6 @@ static const char version[] =
         "x86_64"
 #ifdef TCC_TARGET_PE
         " Windows"
-#elif defined(TCC_TARGET_MACHO)
-        " Darwin"
-#elif TARGETOS_FreeBSD || TARGETOS_FreeBSD_kernel
-        " FreeBSD"
-#elif TARGETOS_OpenBSD
-        " OpenBSD"
-#elif TARGETOS_NetBSD
-        " NetBSD"
 #else
         " Linux"
 #endif
@@ -199,10 +187,6 @@ static void print_search_dirs(TCCState *s)
     print_dirs("include", s->sysinclude_paths, s->nb_sysinclude_paths);
     print_dirs("libraries", s->library_paths, s->nb_library_paths);
     printf("libtcc1:\n  %s/%s\n", s->library_paths[0], CONFIG_TCC_CROSSPREFIX TCC_LIBTCC1);
-#ifdef TCC_TARGET_UNIX
-    print_dirs("crt", s->crt_paths, s->nb_crt_paths);
-    printf("elfinterp:\n  %s\n",  s->elfint);
-#endif
 }
 
 static void set_environment(TCCState *s)

@@ -35,9 +35,6 @@
 #ifdef TCC_TARGET_PE
 #include "tccpe.c"
 #endif
-#ifdef TCC_TARGET_MACHO
-#include "tccmacho.c"
-#endif
 #endif /* ONE_SOURCE */
 
 #include "tcc.h"
@@ -866,7 +863,7 @@ LIBTCCAPI TCCState *tcc_new(void)
     s->char_is_unsigned = 1;
 #endif
     /* enable this if you want symbols with leading underscore on windows: */
-#if defined TCC_TARGET_MACHO /* || defined TCC_TARGET_PE */
+#if 0 /* || defined TCC_TARGET_PE */
     s->leading_underscore = 1;
 #endif
 #if defined TCC_TARGET_PE
@@ -909,9 +906,6 @@ LIBTCCAPI void tcc_delete(TCCState *s1)
     tcc_free(s1->mapfile);
     tcc_free(s1->outfile);
     tcc_free(s1->deps_outfile);
-#if defined TCC_TARGET_MACHO
-    tcc_free(s1->install_name);
-#endif
     dynarray_reset(&s1->files, &s1->nb_files);
     dynarray_reset(&s1->target_deps, &s1->nb_target_deps);
     dynarray_reset(&s1->pragma_libs, &s1->nb_pragma_libs);
@@ -968,12 +962,6 @@ LIBTCCAPI int tcc_set_output_type(TCCState *s, int output_type)
     /* allow linking with system dll's directly */
     tcc_add_systemdir(s);
 # endif
-
-#elif defined TCC_TARGET_MACHO
-# ifdef TCC_IS_NATIVE
-    tcc_add_macos_sdkpath(s);
-# endif
-
 #else
     /* paths for crt objects */
     tcc_split_path(s, &s->crt_paths, &s->nb_crt_paths, CONFIG_TCC_CRTPREFIX);
@@ -1053,68 +1041,7 @@ static int tcc_add_binary(TCCState *s1, int flags, const char *filename, int fd)
         ret = tcc_load_archive(s1, fd, !(flags & AFF_WHOLE_ARCHIVE));
         break;
 
-#if defined TCC_TARGET_UNIX
-    case AFF_BINTYPE_DYN:
-        if (s1->output_type == TCC_OUTPUT_MEMORY) {
-#ifdef TCC_IS_NATIVE
-            void* dl = dlopen(filename, RTLD_GLOBAL | RTLD_LAZY);
-            if (dl)
-                tcc_add_dllref(s1, filename, 0)->handle = dl;
-            else
-                ret = FILE_NOT_RECOGNIZED;
-#endif
-        } else
-            ret = tcc_load_dll(s1, fd, filename, (flags & AFF_REFERENCED_DLL) != 0);
-        break;
-
-    default:
-        /* as GNU ld, consider it is an ld script if not recognized */
-        ret = tcc_load_ldscript(s1, fd);
-        break;
-
-#elif defined TCC_TARGET_MACHO
-    case AFF_BINTYPE_DYN:
-    case_dyn_or_tbd:
-        if (s1->output_type == TCC_OUTPUT_MEMORY) {
-#ifdef TCC_IS_NATIVE
-            void* dl;
-            const char* soname = filename;
-            char *tmp = 0;
-            if (obj_type != AFF_BINTYPE_DYN) {
-                tmp = macho_tbd_soname(fd);
-                if (tmp)
-                    soname = tmp;
-            }
-            dl = dlopen(soname, RTLD_GLOBAL | RTLD_LAZY);
-            if (dl)
-                tcc_add_dllref(s1, soname, 0)->handle = dl;
-            else
-                ret = FILE_NOT_RECOGNIZED;
-	    tcc_free(tmp);
-#endif
-        } else if (obj_type == AFF_BINTYPE_DYN) {
-            ret = macho_load_dll(s1, fd, filename, (flags & AFF_REFERENCED_DLL) != 0);
-        } else {
-            ret = macho_load_tbd(s1, fd, filename, (flags & AFF_REFERENCED_DLL) != 0);
-        }
-        if (ret)
-            ret = FILE_NOT_RECOGNIZED;
-        break;
-
-    default:
-    {
-        const char *ext = tcc_fileextension(filename);
-        if (!strcmp(ext, ".tbd"))
-            goto case_dyn_or_tbd;
-        if (!strcmp(ext, ".dylib")) {
-            obj_type = AFF_BINTYPE_DYN;
-            goto case_dyn_or_tbd;
-        }
-        ret = FILE_NOT_RECOGNIZED;
-        break;
-    }
-
-#elif defined TCC_TARGET_PE
+#if defined TCC_TARGET_PE
     default:
         if (pe_load_file(s1, fd, filename))
             ret = FILE_NOT_RECOGNIZED;
@@ -1128,31 +1055,6 @@ static int tcc_add_binary(TCCState *s1, int flags, const char *filename, int fd)
         return tcc_error_noabort("%s: unrecognized file type", filename);
     return ret;
 }
-
-/* OpenBSD: choose latest from libxxx.so.x.y versions */
-#if defined TARGETOS_OpenBSD && !defined _WIN32
-#include <glob.h>
-static int tcc_glob_so(TCCState *s1, const char *pattern, char *buf, int size)
-{
-    const char *star;
-    glob_t g;
-    char *p;
-    int i, v, v1, v2, v3;
-
-    star = strchr(pattern, '*');
-    if (!star || glob(pattern, 0, NULL, &g))
-        return -1;
-    for (v = -1, i = 0; i < g.gl_pathc; ++i) {
-        p = g.gl_pathv[i];
-        if (2 != sscanf(p + (star - pattern), "%d.%d.%d", &v1, &v2, &v3))
-            continue;
-        if ((v1 = v1 * 1000 + v2) > v)
-            v = v1, pstrcpy(buf, size, p);
-    }
-    globfree(&g);
-    return v;
-}
-#endif
 
 static int guess_filetype(const char *filename)
 {
@@ -1182,12 +1084,6 @@ static int guess_filetype(const char *filename)
 ST_FUNC int tcc_add_file_internal(TCCState *s1, const char *filename, int flags)
 {
     int fd;
-
-#if defined TARGETOS_OpenBSD && !defined _WIN32
-    char buf[1024];
-    if (tcc_glob_so(s1, filename, buf, sizeof buf) >= 0)
-        filename = buf;
-#endif
 
     if (0 == (flags & AFF_TYPE_MASK))
         flags |= guess_filetype(filename);
@@ -1251,24 +1147,12 @@ ST_FUNC int tcc_add_support(TCCState *s1, const char *filename)
     return tcc_add_dll(s1, filename, AFF_PRINT_ERROR);
 }
 
-#ifdef TCC_TARGET_UNIX
-ST_FUNC int tcc_add_crt(TCCState *s1, const char *filename)
-{
-    return tcc_add_library_internal(s1, "%s/%s",
-        filename, AFF_PRINT_ERROR, s1->crt_paths, s1->nb_crt_paths);
-}
-#endif
-
 /* the library name is the same as the argument of the '-l' option */
 LIBTCCAPI int tcc_add_library(TCCState *s, const char *libraryname)
 {
     static const char * const libs[] = {
 #if defined TCC_TARGET_PE
         "%s/%s.def", "%s/lib%s.def", "%s/%s.dll", "%s/lib%s.dll",
-#elif defined TCC_TARGET_MACHO
-        "%s/lib%s.dylib", "%s/lib%s.tbd",
-#elif defined TARGETOS_OpenBSD
-        "%s/lib%s.so.*",
 #else
         "%s/lib%s.so",
 #endif
@@ -1466,13 +1350,6 @@ static int tcc_set_linker(TCCState *s, const char *optarg)
         } else if (link_option(&o, "subsystem=")) {
             if (pe_setsubsy(s, o.arg) < 0)
                 goto err;
-#elif defined TCC_TARGET_MACHO
-        } else if (link_option(&o, "all_load")) {
-	    s->filetype |= AFF_WHOLE_ARCHIVE;
-        } else if (link_option(&o, "force_load=")) {
-            args_parser_add_file(s, o.arg, AFF_TYPE_LIB | AFF_WHOLE_ARCHIVE);
-        } else if (link_option(&o, "single_module")) {
-            ignoring = 1;
 #endif
         } else if (link_option(&o, "as-needed")) {
             ignoring = 1;
@@ -1592,15 +1469,6 @@ static const TCCOption tcc_options[] = {
     { "b", TCC_OPTION_b, 0 },
 #endif
     { "g", TCC_OPTION_g, TCC_OPTION_HAS_ARG | TCC_OPTION_NOSEP },
-#ifdef TCC_TARGET_MACHO
-    { "compatibility_version", TCC_OPTION_compatibility_version, TCC_OPTION_HAS_ARG },
-    { "current_version", TCC_OPTION_current_version, TCC_OPTION_HAS_ARG },
-    { "dynamiclib", TCC_OPTION_dynamiclib, 0 },
-    { "flat_namespace", TCC_OPTION_flat_namespace, 0 },
-    { "install_name", TCC_OPTION_install_name, TCC_OPTION_HAS_ARG },
-    { "two_levelnamespace", TCC_OPTION_two_levelnamespace, 0 },
-    { "undefined", TCC_OPTION_undefined, TCC_OPTION_HAS_ARG },
-#endif
     { "c", TCC_OPTION_c, 0 },
     { "dumpmachine", TCC_OPTION_dumpmachine, 0},
     { "dumpversion", TCC_OPTION_dumpversion, 0},
@@ -1732,40 +1600,12 @@ static const char dumpmachine_str[] =
     "-"
 #ifdef TCC_TARGET_PE
     "mingw32"
-#elif defined(TCC_TARGET_MACHO)
-    "apple-darwin"
-#elif TARGETOS_FreeBSD || TARGETOS_FreeBSD_kernel
-    "freebsd"
-#elif TARGETOS_OpenBSD
-    "openbsd"
-#elif TARGETOS_NetBSD
-    "netbsd"
 #elif CONFIG_TCC_MUSL
     "linux-musl"
 #else
     "linux-gnu"
 #endif
 ;
-
-#if defined TCC_TARGET_MACHO
-static uint32_t parse_version(TCCState *s1, const char *version)
-{
-    uint32_t a = 0;
-    uint32_t b = 0;
-    uint32_t c = 0;
-    char* last;
-
-    a = strtoul(version, &last, 10);
-    if (*last == '.') {
-        b = strtoul(&last[1], &last, 10);
-        if (*last == '.')
-             c = strtoul(&last[1], &last, 10);
-    }
-    if (*last || a > 0xffff || b > 0xff || c > 0xff)
-        tcc_error_noabort("version a.b.c not correct: %s", version);
-    return (a << 16) | (b << 8) | c;
-}
-#endif
 
 /* insert args from 'p' (separated by sep or ' ') into argv at position 'optind' */
 static void insert_args(TCCState *s1, char ***pargv, int *pargc, int optind, const char *p, int sep)
@@ -2075,26 +1915,6 @@ PUB_FUNC int tcc_parse_args(TCCState *s, int *pargc, char ***pargv)
         case TCC_OPTION_O:
             s->optimize = isnum(optarg[0]) ? optarg[0]-'0' : 1 /* -O -Os */;
             break;
-#if defined TCC_TARGET_MACHO
-        case TCC_OPTION_dynamiclib:
-            x = TCC_OUTPUT_DLL;
-            goto set_output_type;
-        case TCC_OPTION_flat_namespace:
-	     break;
-        case TCC_OPTION_two_levelnamespace:
-	     break;
-        case TCC_OPTION_undefined:
-	     break;
-        case TCC_OPTION_install_name:
-	    tcc_set_str(&s->install_name, optarg);
-            break;
-        case TCC_OPTION_compatibility_version:
-	    s->compatibility_version = parse_version(s, optarg);
-            break;
-        case TCC_OPTION_current_version:
-	    s->current_version = parse_version(s, optarg);;
-            break;
-#endif
         case TCC_OPTION_HELP:
             x = OPT_HELP;
             goto extra_action;

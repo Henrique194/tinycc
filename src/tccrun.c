@@ -1005,9 +1005,6 @@ check_pc:
 #else
 		        pc = dwarf_read_8(cp, end);
 #endif
-#if defined TCC_TARGET_MACHO
-			pc += rc->prog_base;
-#endif
 		        opindex = 0;
 		        break;
 		    case DW_LNE_define_file: /* deprecated */
